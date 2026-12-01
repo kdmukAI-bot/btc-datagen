@@ -193,8 +193,8 @@ normally.
 The trade is that there is now a second QR encoder (Nayuki's qrcodegen) that can
 drift from Python's. `tools/wasm/roundtrip_test.mjs` is the gate; see
 [docs/knowledge/runtime-qr-and-camera-readback.md](docs/knowledge/runtime-qr-and-camera-readback.md)
-for what it does and does not assert, including why the two encoders pick
-different QR masks and why that is fine.
+for what it does and does not assert, including why each QR's mask must be the
+one Sparrow's encoder would pick (or, for a SeedQR, a SeedSigner's).
 
 ### Reading the signature back
 

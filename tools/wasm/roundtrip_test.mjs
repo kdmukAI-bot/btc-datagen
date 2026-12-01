@@ -17,22 +17,26 @@
  *             parts only match if the Xoshiro256 sampler is seeded and stepped
  *             identically, so the tail is where a subtly wrong port shows up.
  *   symbol    same QR version and module count as Python's rasterization, so
- *             mode selection and version fitting cannot drift.
+ *             mode selection and version fitting cannot drift. Drawn with
+ *             python-qrcode's mask choice (the one a SeedSigner's SeedQR has),
+ *             each frame must also equal Python's matrix module for module, which
+ *             holds that choice to the real library on every size of symbol.
  *   readable  every frame decodes back to its own part, at EC level L and in
  *             alphanumeric mode. That is the real check on `boostEcl=false`
  *             in ssqr.c, and it exercises k_quirc (the same decoder the camera
  *             step uses) on known-good input.
  *   payload   the decoded parts reassemble to the exact PSBT they came from.
  *
- * What it deliberately does NOT assert is byte equality of the module matrices.
- * qrcodegen and python-qrcode pick different masks for roughly 40% of frames
- * (python-qrcode scores candidates with format/version modules blanked to
- * light, and reads penalty rule 3 as a fixed 11-module window). Both are valid;
- * the mask is invisible to a decoder. Asserting version + EC level + mode +
- * payload pins everything that is actually observable.
+ * The mask matters because a scanner can read it: a QR drawn with a mask its
+ * supposed source would never pick gives the random-key check away. So the mask
+ * section holds both choices the page makes to the real libraries' picks in
+ * tools/wasm/qr_masks.json: ZXing's (Sparrow's) for transaction frames and
+ * descriptors, python-qrcode's (a SeedSigner's) for SeedQRs. The fresh-key
+ * section then requires each test key's SeedQRs to equal python-qrcode's.
  *
  * Run:  python -m tools.wasm.reference && node tools/wasm/roundtrip_test.mjs
  */
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,7 +47,7 @@ const FIXTURE = process.argv[2] || join(HERE, 'reference.json');
 
 const ssqr = await import(join(ROOT, 'site', 'ssqr.js'));
 const { ready, UrPsbtEncoder, UrPsbtDecoder, qrEncode, qrEncodeBytes, qrDecodeGray,
-  urRuntimeSpec, UR_OK } = ssqr;
+  urRuntimeSpec, UR_OK, QR_MASK_ZXING, QR_MASK_PYTHON_QRCODE } = ssqr;
 const { verifySignedPsbt } = await import(join(ROOT, 'site', 'psbt.js'));
 
 /* k_quirc constants (k_quirc.h). */
@@ -93,6 +97,43 @@ function bytesEqual(a, b) {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
+}
+
+/* The mask fixture's payloads, made exactly as tools/wasm/qr_masks.py makes them:
+   bytes from SHA-256 of "<label>/<counter>". */
+function maskStream(label, n) {
+  const chunks = [];
+  for (let counter = 0, len = 0; len < n; counter++) {
+    const digest = createHash('sha256').update(`${label}/${counter}`).digest();
+    chunks.push(digest);
+    len += digest.length;
+  }
+  return Buffer.concat(chunks).subarray(0, n);
+}
+
+/* Text shaped like an upper-cased UR part: a header, then 1 to 1000 letters. */
+function urMaskPayload(i) {
+  const b = maskStream(`qr-mask ur ${i}`, 1004);
+  const length = 1 + (b.readUInt16BE(0) % 1000);
+  let letters = '';
+  for (let k = 4; k < 4 + length; k++) letters += String.fromCharCode(65 + (b[k] % 26));
+  return `UR:CRYPTO-PSBT/${1 + (b[2] % 250)}-${1 + (b[3] % 60)}/${letters}`;
+}
+
+/* A SeedQR payload: 12-word standard, 24-word standard, 12-word compact, and 24-word
+   compact in turn. Standard is a digit string, compact raw bytes. */
+function seedqrMaskPayload(i) {
+  const kind = i % 4;
+  const words = kind % 2 === 0 ? 12 : 24;
+  const b = maskStream(`qr-mask seedqr ${i}`, 2 * words);
+  if (kind < 2) {
+    let digits = '';
+    for (let k = 0; k < words; k++) {
+      digits += String(b.readUInt16BE(2 * k) % 2048).padStart(4, '0');
+    }
+    return digits;
+  }
+  return new Uint8Array(b.subarray(0, words === 12 ? 16 : 32));
 }
 
 /** Blit a bare module matrix into a white-bordered grayscale image. */
@@ -162,6 +203,11 @@ async function main() {
             + `Python said v${want.v}/${want.m}`);
           continue;
         }
+        const asPython = qrEncode(part.toUpperCase(), QR_MASK_PYTHON_QRCODE);
+        if (!bytesEqual(asPython.bits, b64ToBytes(want.b))) {
+          problems.push(`${label} frame ${i + 1}: drawn with python-qrcode's mask choice `
+            + `(mask ${asPython.mask}), it differs from python-qrcode's own matrix`);
+        }
 
         const { img, w } = renderGray(frame);
         const decoded = qrDecodeGray(img, w, w);
@@ -219,6 +265,11 @@ async function main() {
           problems.push(`${label} frame at seq ${far.seq}: v${frame.v}/${frame.m} modules, `
             + `Python said v${far.frame.v}/${far.frame.m}`);
           continue;
+        }
+        const asPython = qrEncode(part.toUpperCase(), QR_MASK_PYTHON_QRCODE);
+        if (!bytesEqual(asPython.bits, b64ToBytes(far.frame.b))) {
+          problems.push(`${label} frame at seq ${far.seq}: drawn with python-qrcode's mask `
+            + `choice (mask ${asPython.mask}), it differs from python-qrcode's own matrix`);
         }
         const { img, w } = renderGray(frame);
         const decoded = qrDecodeGray(img, w, w);
@@ -302,6 +353,46 @@ async function main() {
   }
   console.log(`  ${specsChecked} UR layout specs computed in the browser match the build's`);
 
+  /* --- mask choice (tools/wasm/qr_masks.json) -----------------------------
+   *
+   * A scanner can read which of the eight masks a QR uses, so the page must pick
+   * the one the QR's supposed source would: ZXing's for what Sparrow shows (and on
+   * those payloads python-qrcode's as well, a second check of that scorer), and
+   * python-qrcode's for a SeedQR a SeedSigner shows. The fixture holds the real
+   * libraries' choices; the payloads are remade here as tools/wasm/qr_masks.py made
+   * them.
+   */
+  console.log();
+  const maskFixture = JSON.parse(readFileSync(join(HERE, 'qr_masks.json'), 'utf8'));
+  let masksChecked = 0;
+  const maskMisses = {};
+  const checkMask = (what, i, want, got) => {
+    masksChecked++;
+    if (Number(want) === got) return;
+    (maskMisses[what] ||= []).push(`#${i} chose ${got}, ${what} chose ${want}`);
+  };
+  for (let i = 0; i < maskFixture.ur.count; i++) {
+    const text = urMaskPayload(i);
+    checkMask(`ZXing ${maskFixture.zxing}`, i, maskFixture.ur.zxing[i],
+              qrEncode(text, QR_MASK_ZXING).mask);
+    checkMask(`python-qrcode ${maskFixture.python_qrcode}`, i,
+              maskFixture.ur.python_qrcode[i], qrEncode(text, QR_MASK_PYTHON_QRCODE).mask);
+  }
+  for (let i = 0; i < maskFixture.seedqr.count; i++) {
+    const payload = seedqrMaskPayload(i);
+    const frame = typeof payload === 'string'
+      ? qrEncode(payload, QR_MASK_PYTHON_QRCODE)
+      : qrEncodeBytes(payload, QR_MASK_PYTHON_QRCODE);
+    checkMask(`python-qrcode ${maskFixture.python_qrcode} (SeedQR)`, i,
+              maskFixture.seedqr.python_qrcode[i], frame.mask);
+  }
+  for (const [what, misses] of Object.entries(maskMisses)) {
+    problems.push(`${misses.length} mask(s) differ from ${what}: `
+      + misses.slice(0, 5).join('; '));
+  }
+  console.log(`  ${masksChecked} mask choices checked against ZXing ${maskFixture.zxing} `
+    + `and python-qrcode ${maskFixture.python_qrcode}`);
+
   /* --- fresh-key sessions (site/freshkey.js) ------------------------------
    *
    * The fresh-key mode builds its key, PSBT, and verification data in the
@@ -311,7 +402,8 @@ async function main() {
    * build's). Then the device's side has to land where it should: an honest
    * signature verifies and matches the page's reference, a re-nonced one verifies
    * and is flagged. And both SeedQRs must decode back to their payloads at the
-   * versions the SeedQR spec fixes.
+   * versions the SeedQR spec fixes, drawn module for module as python-qrcode draws
+   * them (a SeedSigner's SeedQR).
    */
   console.log();
   let freshChecked = 0;
@@ -337,8 +429,13 @@ async function main() {
     }
 
     const twelve = session.words === 12;
-    const standard = qrEncode(session.standard_digits);
-    const compact = qrEncodeBytes(hexToBytes(session.entropy_hex));
+    const standard = qrEncode(session.standard_digits, QR_MASK_PYTHON_QRCODE);
+    const compact = qrEncodeBytes(hexToBytes(session.entropy_hex), QR_MASK_PYTHON_QRCODE);
+    if (!bytesEqual(standard.bits, b64ToBytes(c.seedqr_frames.standard))
+        || !bytesEqual(compact.bits, b64ToBytes(c.seedqr_frames.compact))) {
+      problems.push(`${c.label}: the SeedQRs differ from python-qrcode's (masks `
+        + `${standard.mask}/${compact.mask})`);
+    }
     const stdBack = decodeRaw(mod, standard);
     const cmpBack = decodeRaw(mod, compact);
     if (!stdBack || Buffer.from(stdBack).toString() !== session.standard_digits) {
@@ -368,11 +465,13 @@ async function main() {
   if (problems.length) {
     for (const p of problems) console.error(`  - ${p}`);
     console.error(`\nFAILED: ${problems.length} problem(s) across ${framesChecked} frames, `
-      + `${signingChecked} signing cases, and ${freshChecked} random-key sessions`);
+      + `${masksChecked} mask choices, ${signingChecked} signing cases, and `
+      + `${freshChecked} random-key sessions`);
     process.exit(1);
   }
   console.log(`PASS: ${framesChecked} frames encoded, rasterized, decoded, and `
-    + `reassembled; ${signingChecked} signing cases verified; ${freshChecked} random-key `
+    + `reassembled; ${masksChecked} mask choices match the real encoders; `
+    + `${signingChecked} signing cases verified; ${freshChecked} random-key `
     + 'sessions identical to CPython');
 }
 

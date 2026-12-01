@@ -94,6 +94,23 @@ field and byte for byte (`sparrow-psbt-format.md`), and every part a wallet's hi
 decides must vary over a realistic range. Re-check the format whenever Sparrow changes
 how it builds PSBTs.
 
+The rule covers the QR codes too. A scanner can read which of the eight QR masks a
+code uses, and each encoder picks its own, so every QR the check shows must carry the
+mask its source would: ZXing's (Sparrow's) for the transaction and descriptor, and
+python-qrcode's (a SeedSigner's) for the test key's SeedQR. See
+`runtime-qr-and-camera-readback.md`.
+
+What counts is what sets the test apart from ordinary transactions, not everything
+Sparrow can do. A feature that every test has and real transactions lack, or that
+real transactions nearly always have and no test does, is a fingerprint and must go.
+A feature that most real transactions also lack (two inputs from one address, a
+Stonewall send) is not one: its absence identifies nothing, and firmware that cheated
+only when it appears would leak on a sliver of transactions, no better for it than
+leaking at random. Such features are variety, worth adding where cheap. The exception
+is a feature of the user's own setup (a large balance, an account other than 0', an
+uncommon multisig policy): every transaction of a user who has it carries it, so it
+belongs among the settings a tester can change to match their own use.
+
 Two kinds of evasion remain that no test transaction can rule out. Firmware can cheat
 only on a small share of signatures, which a few tests are unlikely to catch, and
 firmware with storage (the ESP32 port has flash) can remember which keys it has seen

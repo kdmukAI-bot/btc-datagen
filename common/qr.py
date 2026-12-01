@@ -1,10 +1,16 @@
 """Sparrow-fidelity QR rasterization.
 
-Mirrors Sparrow's zxing settings exactly (see docs/knowledge/sparrow-qr-formats.md):
+Mirrors Sparrow's zxing settings (see docs/knowledge/sparrow-qr-formats.md):
   * payload is UPPERCASED (-> QR alphanumeric mode, ~45% denser)
   * error correction level L (zxing default)
   * quiet-zone margin 2 modules
   * smallest QR version that fits
+
+The mask is not Sparrow's: it stays python-qrcode's own choice, which is right for a
+SeedQR (a SeedSigner draws its SeedQRs with python-qrcode) but not what ZXing would
+pick for Sparrow's QRs. Everything drawn here belongs to the demo's published data;
+the random-key check's QRs are drawn in the browser with each library's mask choice
+(tools/wasm/ssqr.c, docs/knowledge/runtime-qr-and-camera-readback.md).
 
 Two render modes:
   * render_size=None  -> native 1 px/module (+ 2-module quiet zone) bitmap.
@@ -12,7 +18,7 @@ Two render modes:
     the bare symbol and center it on an N x N white canvas. Sparrow's
     QRDisplayDialog calls encode(fragment, QR_CODE, qrSize, qrSize, MARGIN=2)
     with qrSize = DEFAULT_QR_SIZE=580 (REDUCED_QR_SIZE=520 on short screens), so
-    every frame is the SAME 580x580 regardless of version — that is exactly what
+    every frame is the SAME 580x580 regardless of version, which is exactly what
     a Sparrow user sees on screen.
 """
 import base64
@@ -53,14 +59,14 @@ def _pack(qr):
 
 
 def qr_matrix(payload: str, uppercase: bool = True):
-    """Bare-symbol matrix for a text payload — no quiet zone baked in.
+    """Bare-symbol matrix for a text payload, with no quiet zone baked in.
 
     The browser adds its own margin, so it can control the on-screen white
     border independently of the encoded data (see site/app.js).
 
     `uppercase` reproduces Sparrow's trick of upper-casing UR/BBQR payloads to
     reach QR alphanumeric mode (~45% denser). It MUST be left off for anything
-    case-sensitive — a base58 Bitcoin address is destroyed by upper-casing, and
+    case-sensitive: a base58 Bitcoin address is destroyed by upper-casing, and
     while all-caps bech32 is technically legal, shipping the address verbatim is
     the only form every wallet agrees on.
     """

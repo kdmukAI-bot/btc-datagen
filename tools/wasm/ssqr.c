@@ -8,7 +8,8 @@
  *   UR decode   (cUR)       reassemble the SIGNED PSBT the SeedSigner shows on
  *                           its screen, with live progress while it arrives.
  *   QR encode   (qrcodegen) rasterize each generated frame at Sparrow's exact
- *                           zxing settings.
+ *                           ZXing settings, mask choice included, and each
+ *                           SeedQR with the mask a SeedSigner would draw.
  *   QR decode   (k_quirc)   read the device's screen through the phone camera.
  *   Verify      (libsecp256k1, secp256k1-zkp @ d9560e0)
  *                           check each ECDSA and Schnorr signature the device
@@ -17,11 +18,12 @@
  * Why these libraries and not JS equivalents: cUR is the codec the ESP32
  * firmware runs and k_quirc is the decoder it scans with, so the browser is
  * exercising the same code the hardware does rather than something merely
- * compatible. qrcodegen is here because it exposes the knobs Sparrow's zxing
+ * compatible. qrcodegen is here because it exposes the knobs Sparrow's ZXing
  * call actually uses (fixed EC level with NO automatic boost, smallest fitting
- * version, automatic mask), which is what makes byte-equality with the Python
- * `qrcode` output an assertable property rather than a hope. tools/verify.py
- * asserts exactly that. And a signature verifier belongs in libsecp256k1, the
+ * version) and lets the mask be forced, so the mask can be chosen by ZXing's
+ * rules or python-qrcode's rather than qrcodegen's own (see SSQR_MASK_ZXING).
+ * tools/wasm/roundtrip_test.mjs holds the result to both libraries' real
+ * choices. And a signature verifier belongs in libsecp256k1, the
  * library Bitcoin Core verifies with, not in a JavaScript reimplementation of the
  * curve; this is the commit both embit 0.8.0 and the ESP32 firmware build it from.
  *
@@ -207,60 +209,274 @@ void ssqr_dec_free(ur_decoder_t *dec) { ur_decoder_free(dec); }
 
 static int ssqr_qr_pack(void);
 static uint8_t g_qr[qrcodegen_BUFFER_LEN_MAX];
+static uint8_t g_qr_try[qrcodegen_BUFFER_LEN_MAX];
 static uint8_t g_qr_scratch[qrcodegen_BUFFER_LEN_MAX];
 static uint8_t g_qr_bits[SSQR_BITS_BYTES];
+static uint8_t g_grid[SSQR_MAX_MODULES * SSQR_MAX_MODULES];   /* 1 = dark, row-major */
 static int g_qr_version = 0;
+static int g_qr_mask = -1;
 
-/* Rasterize `text` to a bare module matrix at Sparrow's zxing settings.
- * Returns the module count per side, or 0 if the text does not fit.
+/* Whose mask choice a symbol reproduces. All eight masks decode to the same data, but
+ * a scanner reads the mask from the symbol's format bits (k_quirc returns it with the
+ * data), so a QR whose mask its supposed source would never have picked gives itself
+ * away to firmware that re-encodes what it scanned and compares. The random-key check
+ * must not be recognizable that way:
  *
- * boostEcl is FALSE deliberately. zxing encodes at the level it was asked for;
- * qrcodegen will silently promote L to M/Q/H when the chosen version has room
- * to spare, which produces a perfectly valid QR carrying a different number of
- * data codewords than Sparrow would show. tools/wasm/roundtrip_test.mjs pins
- * this by decoding the result and asserting the EC level comes back L.
+ *   SSQR_MASK_ZXING          ZXing 3.5.4, which Sparrow draws every QR with: the
+ *                            transaction frames and the multisig descriptor.
+ *   SSQR_MASK_PYTHON_QRCODE  python-qrcode, which a SeedSigner draws a SeedQR with
+ *                            for the user to copy by hand: the test key's SeedQR.
  *
- * On the MASK: this does NOT reproduce python-qrcode's choice, and cannot
- * cheaply. python-qrcode scores candidate masks on a matrix with the format and
- * version information blanked to light (`makeImpl(test=True, ...)`), and its
- * rule-3 penalty scans a fixed 11-module window; qrcodegen scores with the real
- * format bits drawn and uses the run-based finder-pattern rule. Both are
- * legitimate readings of the penalty rules and they disagree on roughly 40% of
- * frames. The mask is invisible to a decoder (same data, same version, same EC
- * level, and every mask decodes identically), so the round-trip test verifies
- * what actually matters (payload, version, EC level, mode) instead of byte
- * equality with a second encoder's arbitrary-but-valid pick.
- *
- * The caller upper-cases UR/BBQR payloads before getting here, mirroring
- * common/qr.py. It must NOT happen in here, because the same rasterizer also
- * has to handle case-sensitive payloads. */
-EMSCRIPTEN_KEEPALIVE
-int ssqr_qr_encode(const char *text) {
+ * qrcodegen's own choice matches neither (on random check-mode sessions, 39% of
+ * transaction frames and 55-60% of SeedQRs came out with a different mask). So each
+ * symbol is encoded under all eight masks and scored with the chosen library's
+ * penalty rules, keeping the lowest score and, on a tie, the lower mask number, as
+ * both libraries do. tools/wasm/qr_masks.json holds both libraries' real choices for
+ * a sample of payloads, and tools/wasm/roundtrip_test.mjs holds this code to them. */
+#define SSQR_MASK_ZXING 0
+#define SSQR_MASK_PYTHON_QRCODE 1
+
+/* Module `pos` along row `line` (horizontal) or column `line` (vertical). */
+static inline int qr_at(const uint8_t *g, int n, int line, int pos, int horizontal) {
+  return horizontal ? g[line * n + pos] : g[pos * n + line];
+}
+
+/* Rule 1, the same in both libraries: 3 for each run of five or more same-colored
+ * modules in a row or column, plus 1 for each module past five. */
+static int penalty_runs(const uint8_t *g, int n) {
+  int penalty = 0;
+  for (int h = 0; h < 2; h++) {
+    for (int line = 0; line < n; line++) {
+      int run = 0, prev = -1;
+      for (int pos = 0; pos < n; pos++) {
+        const int bit = qr_at(g, n, line, pos, h);
+        if (bit == prev) {
+          run++;
+        } else {
+          if (run >= 5)
+            penalty += 3 + (run - 5);
+          run = 1;
+          prev = bit;
+        }
+      }
+      if (run >= 5)
+        penalty += 3 + (run - 5);
+    }
+  }
+  return penalty;
+}
+
+/* Rule 2, the same in both libraries: 3 for each 2x2 block of one color. */
+static int penalty_blocks(const uint8_t *g, int n) {
+  int blocks = 0;
+  for (int y = 0; y < n - 1; y++) {
+    for (int x = 0; x < n - 1; x++) {
+      const uint8_t v = g[y * n + x];
+      if (v == g[y * n + x + 1] && v == g[(y + 1) * n + x] && v == g[(y + 1) * n + x + 1])
+        blocks++;
+    }
+  }
+  return 3 * blocks;
+}
+
+/* Whether modules from..to-1 along a line are all light. A span that leaves the
+ * symbol counts as not light, as in ZXing's MaskUtil.isWhiteHorizontal. */
+static bool zxing_light(const uint8_t *g, int n, int line, int h, int from, int to) {
+  if (from < 0 || to > n)
+    return false;
+  for (int pos = from; pos < to; pos++) {
+    if (qr_at(g, n, line, pos, h))
+      return false;
+  }
+  return true;
+}
+
+/* Rule 3, ZXing's reading (MaskUtil.applyMaskPenaltyRule3): 40 for each dark-light-
+ * dark-dark-dark-light-dark run with four light modules, inside the symbol, on at
+ * least one side. A run with light space on both sides counts once. */
+static int zxing_finder_like(const uint8_t *g, int n) {
+  static const uint8_t core[7] = {1, 0, 1, 1, 1, 0, 1};
+  int count = 0;
+  for (int h = 0; h < 2; h++) {
+    for (int line = 0; line < n; line++) {
+      for (int pos = 0; pos + 6 < n; pos++) {
+        int k = 0;
+        while (k < 7 && qr_at(g, n, line, pos + k, h) == core[k])
+          k++;
+        if (k == 7 && (zxing_light(g, n, line, h, pos - 4, pos)
+                       || zxing_light(g, n, line, h, pos + 7, pos + 11)))
+          count++;
+      }
+    }
+  }
+  return 40 * count;
+}
+
+/* Rule 3, python-qrcode's reading (util._lost_point_level3): 40 for each 11-module
+ * window, inside the symbol, reading 10111010000 or 00001011101. A run with light
+ * space on both sides matches twice. */
+static int pyqrcode_finder_like(const uint8_t *g, int n) {
+  static const uint8_t before[11] = {0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1};
+  static const uint8_t after[11] = {1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0};
+  int count = 0;
+  for (int h = 0; h < 2; h++) {
+    for (int line = 0; line < n; line++) {
+      for (int pos = 0; pos + 10 < n; pos++) {
+        bool is_before = true, is_after = true;
+        for (int k = 0; k < 11; k++) {
+          const int bit = qr_at(g, n, line, pos + k, h);
+          is_before = is_before && bit == before[k];
+          is_after = is_after && bit == after[k];
+        }
+        if (is_before || is_after)
+          count++;
+      }
+    }
+  }
+  return 40 * count;
+}
+
+static int dark_modules(const uint8_t *g, int n) {
+  int dark = 0;
+  for (int i = 0; i < n * n; i++)
+    dark += g[i];
+  return dark;
+}
+
+/* Rule 4, ZXing's reading: 10 for each full 5% the dark share is away from half. */
+static int zxing_balance(const uint8_t *g, int n) {
+  const int total = n * n;
+  const int off = abs(dark_modules(g, n) * 2 - total);
+  return off * 10 / total * 10;
+}
+
+/* Rule 4, python-qrcode's reading: the same rule worked in floating point, which at an
+ * exact multiple of 5% can land just under the line (a 0.4 share of dark modules comes
+ * out at 40.00000000000001%, one step short of 10% off). WASM doubles are IEEE 754
+ * like Python's floats, so the same operations in the same order give the same
+ * answer. One operation per statement keeps the compiler from fusing a multiply and
+ * an add. */
+static int pyqrcode_balance(const uint8_t *g, int n) {
+  const double share = (double)dark_modules(g, n) / (double)(n * n);
+  double off = share * 100;
+  off = off - 50;
+  if (off < 0)
+    off = -off;
+  off = off / 5;
+  return (int)off * 10;
+}
+
+/* python-qrcode scores each mask on a draft drawn with test=True, where the format
+ * bits, the always-dark module beside them, and the version bits are left light
+ * (QRCode.setup_type_info and setup_type_number). Blank the same modules here. */
+static void pyqrcode_blank(uint8_t *g, int n) {
+  for (int i = 0; i <= 8; i++) {
+    if (i == 6)
+      continue;                                  /* the timing pattern stays */
+    g[i * n + 8] = 0;                            /* column 8 beside the top-left finder */
+    g[8 * n + i] = 0;                            /* row 8 beside it */
+  }
+  for (int i = 0; i < 7; i++)
+    g[(n - 1 - i) * n + 8] = 0;                  /* column 8 beside the bottom-left one */
+  for (int i = 0; i < 8; i++)
+    g[8 * n + (n - 1 - i)] = 0;                  /* row 8 beside the top-right one */
+  g[(n - 8) * n + 8] = 0;                        /* the always-dark module */
+  if (n >= 45) {                                 /* version 7 and up */
+    for (int i = 0; i < 6; i++) {
+      for (int j = n - 11; j < n - 8; j++) {
+        g[i * n + j] = 0;
+        g[j * n + i] = 0;
+      }
+    }
+  }
+}
+
+static int mask_penalty(const uint8_t qr[], int style) {
+  const int n = qrcodegen_getSize(qr);
+  for (int y = 0; y < n; y++) {
+    for (int x = 0; x < n; x++)
+      g_grid[y * n + x] = qrcodegen_getModule(qr, x, y) ? 1 : 0;
+  }
+  if (style == SSQR_MASK_PYTHON_QRCODE) {
+    pyqrcode_blank(g_grid, n);
+    return penalty_runs(g_grid, n) + penalty_blocks(g_grid, n)
+           + pyqrcode_finder_like(g_grid, n) + pyqrcode_balance(g_grid, n);
+  }
+  return penalty_runs(g_grid, n) + penalty_blocks(g_grid, n)
+         + zxing_finder_like(g_grid, n) + zxing_balance(g_grid, n);
+}
+
+/* Encode text (len < 0) or len bytes under one forced mask into qr[]. */
+static bool encode_with_mask(const void *data, int len, int mask, uint8_t qr[]) {
+  if (len < 0)
+    return qrcodegen_encodeText((const char *)data, g_qr_scratch, qr, qrcodegen_Ecc_LOW,
+                                qrcodegen_VERSION_MIN, qrcodegen_VERSION_MAX,
+                                (enum qrcodegen_Mask)mask, /*boostEcl=*/false);
+  memcpy(g_qr_scratch, data, (size_t)len);      /* encodeBinary works in place */
+  return qrcodegen_encodeBinary(g_qr_scratch, (size_t)len, qr, qrcodegen_Ecc_LOW,
+                                qrcodegen_VERSION_MIN, qrcodegen_VERSION_MAX,
+                                (enum qrcodegen_Mask)mask, /*boostEcl=*/false);
+}
+
+/* Encode under each mask, keep the one the chosen library would pick, and pack it. */
+static int encode_as(const void *data, int len, int style) {
   g_qr_version = 0;
-  if (!text)
+  g_qr_mask = -1;
+  if (style != SSQR_MASK_ZXING && style != SSQR_MASK_PYTHON_QRCODE)
     return 0;
-  if (!qrcodegen_encodeText(text, g_qr_scratch, g_qr, qrcodegen_Ecc_LOW,
-                            qrcodegen_VERSION_MIN, qrcodegen_VERSION_MAX,
-                            qrcodegen_Mask_AUTO, /*boostEcl=*/false))
-    return 0;
+  int best_penalty = 0;
+  for (int mask = 0; mask < 8; mask++) {
+    if (!encode_with_mask(data, len, mask, g_qr_try))
+      return 0;
+    const int penalty = mask_penalty(g_qr_try, style);
+    if (g_qr_mask < 0 || penalty < best_penalty) {
+      best_penalty = penalty;
+      g_qr_mask = mask;
+      memcpy(g_qr, g_qr_try, sizeof(g_qr));
+    }
+  }
   return ssqr_qr_pack();
 }
 
-/* The same, for raw bytes in byte mode: a CompactSeedQR, whose payload is the
- * seed's entropy and may hold any byte value, NUL included, so it cannot go
- * through a C string. */
+/* Rasterize `text` to a bare module matrix at Sparrow's ZXing settings, with the mask
+ * `style` names (SSQR_MASK_*). Returns the module count per side, or 0 if the text
+ * does not fit.
+ *
+ * boostEcl is FALSE deliberately. ZXing encodes at the level it was asked for;
+ * qrcodegen will silently promote L to M/Q/H when the chosen version has room to
+ * spare, which produces a perfectly valid QR carrying a different number of data
+ * codewords than Sparrow would show. tools/wasm/roundtrip_test.mjs pins this by
+ * decoding the result and asserting the EC level comes back L.
+ *
+ * The caller upper-cases UR/BBQR payloads before getting here, mirroring common/qr.py.
+ * It must NOT happen in here, because the same rasterizer also has to handle
+ * case-sensitive payloads. */
 EMSCRIPTEN_KEEPALIVE
-int ssqr_qr_encode_bytes(const uint8_t *data, int len) {
-  g_qr_version = 0;
-  if (!data || len < 0 || (size_t)len > sizeof(g_qr_scratch))
+int ssqr_qr_encode(const char *text, int style) {
+  if (!text) {
+    g_qr_version = 0;
+    g_qr_mask = -1;
     return 0;
-  memcpy(g_qr_scratch, data, (size_t)len);
-  if (!qrcodegen_encodeBinary(g_qr_scratch, (size_t)len, g_qr, qrcodegen_Ecc_LOW,
-                              qrcodegen_VERSION_MIN, qrcodegen_VERSION_MAX,
-                              qrcodegen_Mask_AUTO, /*boostEcl=*/false))
-    return 0;
-  return ssqr_qr_pack();
+  }
+  return encode_as(text, -1, style);
 }
+
+/* The same, for raw bytes in byte mode: a CompactSeedQR, whose payload is the seed's
+ * entropy and may hold any byte value, NUL included, so it cannot go through a C
+ * string. */
+EMSCRIPTEN_KEEPALIVE
+int ssqr_qr_encode_bytes(const uint8_t *data, int len, int style) {
+  if (!data || len < 0 || (size_t)len > sizeof(g_qr_scratch)) {
+    g_qr_version = 0;
+    g_qr_mask = -1;
+    return 0;
+  }
+  return encode_as(data, len, style);
+}
+
+/* The mask the last encode used, 0-7. */
+EMSCRIPTEN_KEEPALIVE
+int ssqr_qr_mask(void) { return g_qr_mask; }
 
 /* Pack the symbol just encoded into g_qr_bits; returns its module count. */
 static int ssqr_qr_pack(void) {

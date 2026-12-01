@@ -30,7 +30,8 @@ verification data and summary equal what tools/build_site.py computes for that P
 and that a multisig session's descriptor is the CBOR and UR urtypes builds and
 derives the inputs. The test requires the WASM build to reproduce them exactly, and
 the device side of each (an honest signature, and one re-nonced) to verify as it
-should.
+should. Each also carries its SeedQRs as python-qrcode draws them, the way a
+SeedSigner shows a SeedQR to copy, which the page's must equal module for module.
 
 Run:  python -m tools.wasm.reference            (writes to the default path)
       python -m tools.wasm.reference --out X.json
@@ -54,7 +55,7 @@ from urtypes.crypto import PSBT as URPSBT
 
 from common.fixtures import load_seeds
 from common.keys import root_key
-from common.qr import qr_matrix
+from common.qr import qr_matrix, qr_matrix_bytes
 from common.ur2.ur import UR
 from common.ur2.ur_encoder import UREncoder
 from common.psbt import summarize
@@ -405,11 +406,15 @@ def build_fresh_cases() -> list:
                            session["passphrase"])
         renonced = renonce(signed, session["mnemonic"], network,
                            session["verify"]["inputs"][0]["sighash"], session["passphrase"])
+        # The test key's SeedQRs as python-qrcode draws them, which is how a SeedSigner
+        # shows a SeedQR to copy by hand; the page must draw the same modules
+        seedqr_frames = {"standard": qr_matrix(session["standard_digits"], uppercase=False)[0],
+                         "compact": qr_matrix_bytes(bytes.fromhex(session["entropy_hex"]))[0]}
         cases.append({"label": label, "rand_hex": rand_hex,
                       "script_type": script_type, "network": network,
                       "tip_height": FRESH_TIP_HEIGHT, "options": options,
                       "session": session, "signed_psbt_base64": signed,
-                      "renonced_psbt_base64": renonced})
+                      "renonced_psbt_base64": renonced, "seedqr_frames": seedqr_frames})
     return cases
 
 

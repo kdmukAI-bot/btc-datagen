@@ -40,26 +40,48 @@ is a perfectly valid, perfectly scannable QR carrying a different number of data
 codewords than Sparrow would show. Nothing visible fails. The round-trip test
 pins it by decoding the output and asserting the EC level comes back L.
 
-**The mask will not match, and that is fine.** qrcodegen and python-qrcode
-choose different masks for roughly 40% of frames. Two independent causes:
+**The mask must be the one the QR's source would pick.** A QR can use any of
+eight masks, and all eight decode to the same data, so the mask looks like an
+arbitrary choice. It is not invisible, though: every decoder reads the format
+bits that carry it, and k_quirc hands it back with the data. Firmware can
+re-encode what it scanned and compare, so a QR whose mask its supposed source
+would never pick gives the random-key check away. Each library picks by its own
+reading of the penalty rules:
 
-- python-qrcode scores candidate masks on a matrix with the format and version
-  modules blanked to light (`makeImpl(test=True, …)`); qrcodegen scores with the
-  real format bits drawn.
-- python-qrcode implements penalty rule 3 as a fixed 11-module window pattern
-  (`10111010000` / `00001011101`); qrcodegen uses the run-based finder-pattern
-  formulation.
+- ZXing, which Sparrow draws with, scores each finished matrix. Its rule 3
+  counts a dark-light-dark-dark-dark-light-dark run once when four light modules
+  sit beside it, inside the symbol, on either side.
+- python-qrcode, which a SeedSigner draws a SeedQR with, scores a draft with the
+  format bits, the always-dark module, and the version bits left light
+  (`makeImpl(test=True, ...)`). Its rule 3 matches a fixed 11-module window
+  (`10111010000` or `00001011101`), so a run with light space on both sides
+  counts twice. Its rule 4 is worked in floating point, which at an exact 5%
+  step can land one step short.
+- qrcodegen's own pick matches neither. On random check-mode sessions it
+  differed from ZXing's on 39% of transaction frames and from python-qrcode's on
+  55 to 60% of SeedQRs.
 
-Both are defensible readings of the spec, and the mask is invisible to a
-decoder: same data, same version, same EC level, every mask decodes
-identically. Chasing byte-equality would mean porting one library's quirks
-(including the test-mode blanking) into C to make two encoders agree on an
-arbitrary choice.
+So `tools/wasm/ssqr.c` encodes each symbol under all eight masks and scores them
+by the chosen library's rules: ZXing's for transaction frames and descriptors,
+python-qrcode's for SeedQRs. Both libraries keep the first lowest score.
 
-So the gate asserts what is observable instead: same UR parts as the Python
-reference, same QR version and module count, and every frame decoded back to
-its own payload at EC level L in alphanumeric mode. See
-`tools/wasm/roundtrip_test.mjs`.
+The gate, `tools/wasm/roundtrip_test.mjs`, checks:
+
+- the masks real ZXing (3.5.4, the release Sparrow ships) and real python-qrcode
+  pick for 2,000 payloads, stored in `tools/wasm/qr_masks.json`. The payloads
+  are derived from a fixed seed by both `tools/wasm/qr_masks.py` and the test,
+  so the file holds only the masks. Regenerate it when Sparrow or SeedSigner
+  moves to another encoder release.
+- frames drawn by python-qrcode's rules against python-qrcode's own matrices,
+  module for module, and each test key's SeedQRs the same way.
+- same UR parts as the Python reference, same QR version and module count, and
+  every frame decoded back to its own payload at EC level L in alphanumeric
+  mode.
+
+QRs the Python build pre-renders (BBQR frames and the demo's static QRs) still
+carry python-qrcode's mask. That is right for a SeedQR and wrong for anything
+Sparrow would show, but those belong to the demo's published transactions,
+which firmware could recognize anyway.
 
 ## The layout ceiling is computable, not a guess
 

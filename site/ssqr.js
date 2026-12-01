@@ -175,25 +175,36 @@ export function urRuntimeSpec(psbtBytes, maxFragment, minFragment, ceilingSeq) {
 
 /* ---------- QR encoding --------------------------------------------------- */
 
-/* Rasterize to a bare module matrix: {m, v, bits}, the same shape the Python
+/* Whose mask choice a QR reproduces (SSQR_MASK_* in tools/wasm/ssqr.c). A scanner can
+ * read which of the eight masks a QR uses, so a QR drawn with a mask its supposed
+ * source would never pick is recognizable:
+ *   QR_MASK_ZXING          as Sparrow draws a QR: transaction frames, descriptors.
+ *   QR_MASK_PYTHON_QRCODE  as a SeedSigner draws a SeedQR for the user to copy. */
+export const QR_MASK_ZXING = 0;
+export const QR_MASK_PYTHON_QRCODE = 1;
+
+function packedQr(m) {
+  const bitsPtr = mod._ssqr_qr_bits();
+  return { m, v: mod._ssqr_qr_version(), mask: mod._ssqr_qr_mask(),
+           bits: mod.HEAPU8.slice(bitsPtr, bitsPtr + ((m * m + 7) >> 3)) };
+}
+
+/* Rasterize to a bare module matrix: {m, v, mask, bits}, the same shape the Python
  * build ships for the static QRs (packed row-major, 1 = dark, no quiet zone).
  *
  * The caller upper-cases UR/BBQR payloads first, mirroring common/qr.py.
  * Upper-casing here would be wrong for anything case-sensitive. */
-export function qrEncode(text) {
-  const m = withCString(text, (ptr) => mod._ssqr_qr_encode(ptr));
+export function qrEncode(text, maskStyle = QR_MASK_ZXING) {
+  const m = withCString(text, (ptr) => mod._ssqr_qr_encode(ptr, maskStyle));
   if (!m) throw new Error(`QR encode failed for a ${text.length}-character payload`);
-  const bitsPtr = mod._ssqr_qr_bits();
-  const bytes = (m * m + 7) >> 3;
-  return { m, v: mod._ssqr_qr_version(), bits: mod.HEAPU8.slice(bitsPtr, bitsPtr + bytes) };
+  return packedQr(m);
 }
 
 /** The same, for raw bytes in byte mode (a CompactSeedQR's entropy). */
-export function qrEncodeBytes(bytes) {
-  const m = withBytes(bytes, (ptr, len) => mod._ssqr_qr_encode_bytes(ptr, len));
+export function qrEncodeBytes(bytes, maskStyle = QR_MASK_ZXING) {
+  const m = withBytes(bytes, (ptr, len) => mod._ssqr_qr_encode_bytes(ptr, len, maskStyle));
   if (!m) throw new Error(`QR encode failed for ${bytes.length} bytes`);
-  const bitsPtr = mod._ssqr_qr_bits();
-  return { m, v: mod._ssqr_qr_version(), bits: mod.HEAPU8.slice(bitsPtr, bitsPtr + ((m * m + 7) >> 3)) };
+  return packedQr(m);
 }
 
 /* ---------- QR decoding (k_quirc) ----------------------------------------- */

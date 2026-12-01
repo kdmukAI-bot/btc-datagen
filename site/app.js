@@ -2252,9 +2252,13 @@ function freshSeed(ssqr, s) {
     master_fingerprint: s.base_fingerprint,
     passphrase: s.passphrase,
     passphrase_fingerprint: s.passphrase ? s.master_fingerprint : null,
-    standard: { payload: s.standard_digits, qr: single(ssqr.qrEncode(s.standard_digits)) },
+    // With the mask a SeedSigner picks when it shows a SeedQR to copy by hand, so the
+    // test key's SeedQR looks like one a real user would scan
+    standard: { payload: s.standard_digits,
+                qr: single(ssqr.qrEncode(s.standard_digits, ssqr.QR_MASK_PYTHON_QRCODE)) },
     compact: { payload_hex: s.entropy_hex,
-               qr: single(ssqr.qrEncodeBytes(bytesFromHex(s.entropy_hex))) },
+               qr: single(ssqr.qrEncodeBytes(bytesFromHex(s.entropy_hex),
+                                             ssqr.QR_MASK_PYTHON_QRCODE)) },
   };
 }
 
