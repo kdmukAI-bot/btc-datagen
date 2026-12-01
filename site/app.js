@@ -28,6 +28,9 @@
  */
 'use strict';
 
+import { initLanguage, t, language } from './i18n.js';
+initLanguage();
+
 const QUIET_ZONE = 4;           // modules; spec minimum, vs Sparrow's on-screen 2
 // The handmade card runs a tighter margin: the guide strip already sits between
 // the quiet zone and the grid, so a full 4-module zone on top of that left a
@@ -879,7 +882,7 @@ function buildChooser(container, options, isActive, onPick) {
 }
 
 function scriptLabel(scriptType) {
-  const friendly = state.index.script_labels[scriptType];
+  const friendly = language === 'it' ? t(`script.${scriptType}`) : state.index.script_labels[scriptType];
   return friendly ? `${friendly} (${scriptType})` : scriptType;
 }
 
@@ -917,11 +920,11 @@ function renderFormatControls() {
   const fmt = activeFormat();
   const spec = formatSpec(fmt);
   buildSegmented($('density-seg'),
-    spec.densities.map((d) => ({ value: d, label: state.index.density_labels[d] })),
+    spec.densities.map((d) => ({ value: d, label: language === 'it' ? t(`density.${d}`) : state.index.density_labels[d] })),
     densityFor(fmt),
     (v) => { state.density[fmt] = v; loadQr(); });
 
-  $('qr-note').textContent = spec.note;
+  $('qr-note').textContent = language === 'it' ? t(`format.${fmt}`) : spec.note;
 }
 
 /* The WASM module, loaded once and shared by the animated QRs and the scanner.
@@ -960,7 +963,7 @@ function updatePlaybackControls() {
   $('fps-control').hidden = !animated;
   $('playpause').hidden = !animated;
   $('step-frame').hidden = !animated;
-  $('playpause').textContent = player.playing ? 'Pause' : 'Play';
+  $('playpause').textContent = player.playing ? t('qr.pause') : t('qr.play');
   $('step-frame').disabled = player.playing;
 }
 
@@ -974,14 +977,14 @@ function onFrameChange(i, count) {
   let label;
   let fsLabel;
   if (count === 1) {
-    label = `Single static frame · ${modules}×${modules} modules`;
+    label = t('qr.static', { size: `${modules}×${modules}` });
     fsLabel = '';
   } else if (fountain && i >= count) {
     // Every part past N is a fresh XOR of a random fragment subset, forever.
-    label = `Fountain part ${i + 1} (mixed) · ${modules}×${modules} modules`;
-    fsLabel = `part ${i + 1}`;
+    label = t('qr.mixed', { n: i + 1, size: `${modules}×${modules}` });
+    fsLabel = t('qr.partShort', { n: i + 1 });
   } else {
-    label = `Part ${i + 1} of ${count} · ${modules}×${modules} modules`;
+    label = t('qr.part', { n: i + 1, count, size: `${modules}×${modules}` });
     fsLabel = `${i + 1} / ${count}`;
   }
   $('qr-progress').textContent = label;
@@ -1006,12 +1009,53 @@ function truncatedAddr(address) {
    none moves no money and gets a quiet gray one. */
 function outputPill(o) {
   switch (o.kind) {
-    case 'external': return ['pill-external', 'recipient'];
-    case 'change': return ['pill-change', 'change'];
+    case 'external': return ['pill-external', t('tx.recipient')];
+    case 'change': return ['pill-change', t('tx.changeOutput')];
     case 'op_return': return [o.value > 0 ? 'pill-burn' : 'pill-op-return', 'OP_RETURN'];
-    default: return ['pill-change', 'self-transfer'];
+    default: return ['pill-change', t('tx.selfTransfer')];
   }
 }
+
+// Localize only presentation metadata; the underlying scenario and QR stay intact.
+function inputCount(n) {
+  return t(n === 1 ? 'scenario.inputsOne' : 'scenario.inputsMany', { n });
+}
+
+// Match by stable scenario metadata, never modify the underlying PSBT.
+function advancedCaseText(s, field) {
+  if (language !== 'it' || !s.test || !s.attack) return null;
+  const attack = s.pr === '1013' && s.attack === 'fake_change' && s.sig_type === 'multisig'
+    ? 'fake_change_multisig' : s.attack;
+  const key = `case.${s.pr}.${attack}.${field}`;
+  const translated = t(key, state.index.scenario_i18n_values || {});
+  // Never display unresolved amount placeholders if the catalog is out of date.
+  return translated === key || /\{\w+\}/.test(translated) ? null : translated;
+}
+// These localized descriptions are plain text, not HTML (e.g. /<0;1>/*).
+function escapeScenarioText(value) {
+  return String(value).replace(/[&<>"]/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'
+  })[c]);
+}
+function scenarioTitle(s) {
+  const label = advancedCaseText(s, 'label');
+  if (label && s.tags && s.tags[1]) return s.title.replace(s.tags[1], label);
+  return language === 'it' && !s.test && !s.fresh && s.output_shape
+    ? `${t(`script.${s.script_type}`)}: ${t(`shape.${s.output_shape}`)}` : s.title;
+}
+
+function scenarioBlurb(s) {
+  return language === 'it' && !s.test && !s.fresh && s.output_shape
+    ? `${inputCount(s.num_inputs)}. ${t(`blurb.${s.output_shape}`)}` : s.blurb;
+}
+
+function groupText(g, field) {
+  if (language !== 'it' || !g.pr) return g[field];
+  const key = `pr.${g.pr}.${field}`;
+  const translated = t(key);
+  return translated === key ? g[field] : translated;
+}
+function groupLabel(g) { return groupText(g, 'label'); }
 
 function renderTxSummary() {
   const s = state.scenarioData.summary;
@@ -1029,17 +1073,17 @@ function renderTxSummary() {
   // would only say the same thing twice.
   const sc = state.scenario;
   $('tx-summary').innerHTML = `
-    ${sc.test ? '' : `<p class="qr-note" style="margin-top:0">${sc.blurb}</p>`}
+    ${sc.test ? '' : `<p class="qr-note" style="margin-top:0">${scenarioBlurb(sc)}</p>`}
     <table class="kv">
-      <tr><th>Inputs</th><td class="num">${s.num_inputs} · ${
-        s.input_amount === null ? 'amount not stated' : sats(s.input_amount)}</td></tr>
+      <tr><th>${t('tx.inputs')}</th><td class="num">${s.num_inputs} · ${
+        s.input_amount === null ? t('tx.amountUnknown') : sats(s.input_amount)}</td></tr>
       ${rows}
-      <tr><th>Network fee</th><td class="num">${
-        s.fee === null ? 'not knowable' : sats(s.fee)}</td></tr>
-      <tr><th>PSBT size</th><td class="num">${state.scenarioData.psbt_bytes.toLocaleString()} bytes</td></tr>
+      <tr><th>${t('tx.fee')}</th><td class="num">${
+        s.fee === null ? t('tx.feeUnknown') : sats(s.fee)}</td></tr>
+      <tr><th>${t('tx.size')}</th><td class="num">${state.scenarioData.psbt_bytes.toLocaleString()} ${t('common.bytes')}</td></tr>
     </table>
-    ${sc.summary_note ? `<p class="qr-note qr-note-warn">${sc.summary_note}</p>` : ''}
-    <p class="qr-note">Signable, but unbroadcastable, these UTXOs do not exist.</p>`;
+    ${sc.summary_note ? `<p class="qr-note qr-note-warn">${escapeScenarioText(advancedCaseText(sc, 'summary_note') || sc.summary_note)}</p>` : ''}
+    <p class="qr-note">${t('tx.fake')}</p>`;
 }
 
 /* ---------- signing path: the seed step ----------------------------------- */
@@ -1055,19 +1099,10 @@ async function renderSeedStep() {
   // with a passphrase also needs the passphrase typed on the device.
   const passphrase = state.scenario.fresh ? state.fresh.seed.passphrase : '';
   $('seed-hint').textContent = state.scenario.fresh
-    ? 'A SeedQR is a seed phrase drawn as a QR code. Scanning one is much faster and '
-      + 'easier than typing all 12 or 24 words into the SeedSigner. A real SeedQR is '
-      + 'always drawn by hand. This page simulates a hand-drawn SeedQR on paper. It '
-      + 'holds your test key: use it for this test only, never for real bitcoin. '
-      + 'Scan it with your SeedSigner.'
-      + (passphrase
-        ? ` Then choose "BIP-39 Passphrase" on your SeedSigner and type the passphrase `
-          + `you set: “${passphrase}”.`
-        : '')
+    ? t('seed.testHint') + (passphrase ? t('seed.passphraseHint', { passphrase }) : '')
     : multi
-      ? `You retrieve your handmade SeedQR. ${state.scenario.threshold}-of-${seeds.length} `
-        + `multisig, sign with any ${state.scenario.threshold}, one at a time.`
-      : 'You retrieve your handmade SeedQR.';
+      ? t('seed.multi', { threshold: state.scenario.threshold, count: seeds.length })
+      : t('seed.retrieve');
 
   const chooser = $('seed-chooser');
   chooser.hidden = !multi;
@@ -1099,9 +1134,9 @@ async function renderSeedStep() {
   $('seed-words').innerHTML = `
     <div class="words" style="grid-template-rows: repeat(${wordRows}, auto)">${words}</div>
     <table class="kv" style="margin-top:10px">
-      <tr><th>Master fingerprint</th><td class="mono">${data.master_fingerprint}</td></tr>
+      <tr><th>${t('seed.fingerprint')}</th><td class="mono">${data.master_fingerprint}</td></tr>
       ${data.passphrase_fingerprint
-        ? `<tr><th>With passphrase</th><td class="mono">${data.passphrase_fingerprint}</td></tr>`
+        ? `<tr><th>${t('seed.withPassphrase')}</th><td class="mono">${data.passphrase_fingerprint}</td></tr>`
         : ''}
     </table>`;
 }
@@ -1121,14 +1156,15 @@ async function renderDescriptorStep() {
   let hint, meta, text, formats;
   if (own) {
     ({ note: hint, meta, text, formats } = own);
+    hint = advancedCaseText(state.scenario, 'descriptor_note') || hint;
   } else {
     const entry = state.index.wallets.find((w) => w.name === state.scenario.wallet);
     const data = await getJSON(entry.file);
     // A test scenario reaches this step only when the device shows its change, but
     // that change may not be the wallet's own, so the hint can't promise it verifies.
     hint = state.scenario.test
-      ? `Your wallet's real descriptor, so the device can check the change against it.`
-      : `So the device can verify this ${entry.policy} wallet's own change output.`;
+      ? t('descriptor.real')
+      : t('descriptor.change', { policy: entry.policy });
     meta = `${entry.policy} ${entry.script_label}`;
     text = data.descriptor;
     formats = data.descriptor_urs;
@@ -1145,7 +1181,7 @@ async function renderDescriptorStep() {
   // A forged descriptor may ship as text, which is not a UR
   const kind = state.descriptorUr.startsWith('crypto-')
     ? `ur:${state.descriptorUr}` : formats[state.descriptorUr].label;
-  $('descriptor-meta').textContent = `${meta} · single-frame ${kind}`;
+  $('descriptor-meta').textContent = `${meta} · ${t('descriptor.single', { kind })}`;
   // textContent, not markup: a descriptor's <0;1> would otherwise be read as HTML
   const shown = document.createElement('div');
   shown.className = 'addr';
@@ -1179,6 +1215,11 @@ function renderFlow() {
    some parse and then object to the descriptor the scenario presents. */
 function outcomePhrase(s) {
   const scr = s.expected_screen;
+  if (language === 'it') {
+    const outcomes = ['error', 'warn', 'spend', 'change', 'display', 'descriptor', 'unverified'];
+    const outcome = outcomes.includes(s.outcome) ? s.outcome : 'default';
+    return t(`test.${outcome}`, { screen: `<b>${scr}</b>` });
+  }
   switch (s.outcome) {
     case 'error': return `should abort to “<b>${scr}</b>”`;
     case 'warn': return `should warn “<b>${scr}</b>”, then let you continue`;
@@ -1203,13 +1244,17 @@ function renderTestBanner() {
   if (!s.test) { banner.hidden = true; banner.innerHTML = ''; return; }
   const seed = s.signing_seeds[0];
   const group = (state.index.test_pr_groups || []).find((g) => g.pr === s.pr);
-  const tag = group ? group.label : `PR #${s.pr}`;
+  const tag = group ? groupLabel(group) : `PR #${s.pr}`;
   banner.innerHTML = `
-    <strong>Test transaction (${tag})</strong>
-    <p>${s.blurb}</p>
-    <p class="test-banner-do">Load <b>${seed}</b>'s seed below. On a device with the
-      fix, this ${outcomePhrase(s)}.</p>
-    ${s.expected ? `<p class="test-banner-note">${s.expected}</p>` : ''}`;
+    <strong>${t('test.title', { tag })}</strong>
+    ${language === 'it' && (!advancedCaseText(s, 'blurb') ||
+      (s.expected && !advancedCaseText(s, 'expected')) ||
+      (s.summary_note && !advancedCaseText(s, 'summary_note')) ||
+      (state.scenarioData.descriptor?.note && !advancedCaseText(s, 'descriptor_note')))
+      ? `<p class="qr-note">${t('test.partialEnglish')}</p>` : ''}
+    <p>${escapeScenarioText(advancedCaseText(s, 'blurb') || s.blurb)}</p>
+    <p class="test-banner-do">${t('test.instruction', { seed: `<b>${seed}</b>`, outcome: outcomePhrase(s) })}</p>
+    ${s.expected ? `<p class="test-banner-note">${escapeScenarioText(advancedCaseText(s, 'expected') || s.expected)}</p>` : ''}`;
   banner.hidden = false;
 }
 
@@ -1280,7 +1325,7 @@ function resetScanUi() {
   const start = $('scan-start');
   start.hidden = false;
   start.disabled = false;
-  start.textContent = 'Start camera';
+  start.textContent = t('scan.start');
   $('scan-stage').hidden = true;
   $('scan-progress').hidden = true;
   $('scan-cells').innerHTML = '';
@@ -1293,7 +1338,7 @@ function resetScanUi() {
 async function startScan() {
   const start = $('scan-start');
   start.disabled = true;
-  start.textContent = 'Starting camera…';
+  start.textContent = t('scan.starting');
   $('scan-result').hidden = true;
 
   const { SignedPsbtScanner } = await import('./scan.js');
@@ -1307,7 +1352,7 @@ async function startScan() {
   if (!await scanner.start()) {          // start() already reported why
     scanner = null;
     start.disabled = false;
-    start.textContent = 'Start camera';
+    start.textContent = t('scan.start');
     return;
   }
   start.hidden = true;
@@ -1325,11 +1370,11 @@ async function startScan() {
 function renderScanProgress(p) {
   $('scan-pct').textContent = `${Math.round(p.percent * 100)}%`;
   $('scan-count').textContent = p.expected
-    ? `${p.received} of ${p.expected} parts`
+    ? t('scan.parts', { received: p.received, expected: p.expected })
       // Named separately because it is a genuinely different event: the decoder
       // solved that fragment out of XOR'd frames rather than ever seeing it.
-      + (p.reconstructed ? ` · ${p.reconstructed} rebuilt from mixed frames` : '')
-    : 'looking for the first frame…';
+      + (p.reconstructed ? ` · ${t('scan.rebuilt', { n: p.reconstructed })}` : '')
+    : t('scan.wait');
 
   const cells = $('scan-cells');
   if (p.expected && cells.childElementCount !== p.expected) {
@@ -1367,7 +1412,7 @@ async function onScanComplete(psbtBytes) {
   try {
     renderScanResult(await verifySignedPsbt(psbtBytes, state.scenarioData.verify));
   } catch (e) {
-    showScanError(`That decoded, but it is not a PSBT this page can read: ${e.message}`);
+    showScanError(`${t('scan.badPsbt')}: ${e.message}`);
   }
   // The preview just disappeared from where the eye was; bring the verdict to
   // the same place rather than leaving the page scrolled to empty space.
@@ -1395,7 +1440,7 @@ function scanResultBox(cls, mark, headline, detail, rows, footer, again, callout
    cosigners this is read aloud at a demo table rather than parsed. */
 function nameList(names) {
   if (names.length <= 1) return names[0] || '';
-  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return `${names.slice(0, -1).join(', ')} ${t('common.and')} ${names[names.length - 1]}`;
 }
 
 /* The check's signatures, one row per input, for inside its result box. Most
@@ -1407,7 +1452,7 @@ function checkSigList() {
     const sig = [...perInput.values()][0];
     if (!sig) {
       return `<li class="sig-row sig-missing"><span class="sig-mark">·</span>`
-        + `Input ${i + 1}<span class="sig-hex">not signed yet</span></li>`;
+        + `Input ${i + 1}<span class="sig-hex">${t('scan.notSigned')}</span></li>`;
     }
     const same = sig.identical === true;
     const rs = sigCore(sig);
@@ -1432,16 +1477,16 @@ function fullSigDetails() {
     const sig = [...perInput.values()][0];
     if (!sig) return;
     if (sig.identical === false && sig.signature) {
-      items.push(`<p class="sig-full-label">Input ${i + 1}, your SeedSigner's signature</p>`
+      items.push(`<p class="sig-full-label">${t('scan.fullActual', { n: i + 1 })}</p>`
         + halves(sig.scheme, sig.sigHex)
-        + `<p class="sig-full-label">Input ${i + 1}, expected signature</p>`
+        + `<p class="sig-full-label">${t('scan.fullExpected', { n: i + 1 })}</p>`
         + halves(sig.scheme, sig.signature));
     } else {
       items.push(`<p class="sig-full-label">Input ${i + 1}</p>${halves(sig.scheme, sig.sigHex)}`);
     }
   });
   if (!items.length) return '';
-  return `<details class="sig-full"><summary>Show the full signatures</summary>`
+  return `<details class="sig-full"><summary>${t('scan.fullSignatures')}</summary>`
     + `${items.join('')}</details>`;
 }
 
@@ -1470,11 +1515,13 @@ function inputsSentence(n) {
   // A multisig input needs more than one signature, but the test checks only the
   // signatures your SeedSigner makes with the test key, one per input.
   if (state.scenario && state.scenario.sig_type === 'multisig') {
+    if (language === 'it') return n === 1 ? t('scan.multiInputOne') : t('scan.multiInputs', { n });
     return n === 1
       ? 'This transaction has one input. Your SeedSigner signs it with the test key.'
       : `This transaction has ${numWord(n)} inputs. Your SeedSigner signs each input `
         + 'with the test key.';
   }
+  if (language === 'it') return n === 1 ? t('scan.inputsOne') : t('scan.inputsMany', { n });
   return n === 1
     ? 'This transaction has one input, which requires one signature.'
     : `This transaction has ${numWord(n)} inputs, each of which requires its own `
@@ -1520,8 +1567,8 @@ function renderScanResult(report) {
     // hardware signer exists to make impossible to fake.
     cls = 'scan-bad';
     mark = '✗';
-    headline = 'That is a different transaction';
-    detail = 'The device returned a transaction that is not the one shown above.';
+    headline = t('scan.wrongTx');
+    detail = t('scan.wrongTxDetail');
   } else if (differ > 0) {
     // Ahead of everything but a wrong transaction, and sticky across scans:
     // these signatures verify, so the transaction would broadcast fine, which is
@@ -1529,11 +1576,15 @@ function renderScanResult(report) {
     // the signing got; the verdict is about the device.
     cls = 'scan-bad scan-alarm';
     mark = '✗';
-    headline = 'Signature mismatch';
+    headline = t('scan.mismatch');
     // The check is read by people on their own and new to this, so it says the
     // same thing in plain words, without "nonce" or the attack's name.
     const n = report.inputs.length;
-    detail = state.scenario.fresh
+    detail = language === 'it'
+      ? (state.scenario.fresh
+        ? `${inputsSentence(n)} ${n === 1 ? t('scan.freshMismatchOne') : t('scan.freshMismatchMany', { differ, n })}`
+        : t('scan.demoMismatch', { n: differ }))
+      : state.scenario.fresh
       ? `${inputsSentence(n)} ${n === 1
         ? 'Your SeedSigner\'s signature is valid, but it is not'
         : `${allOf(n)} of your SeedSigner's signatures are valid, but ${differ === n
@@ -1546,12 +1597,12 @@ function renderScanResult(report) {
   } else if (report.anyInvalid) {
     cls = 'scan-bad';
     mark = '✗';
-    headline = 'A signature did not check out';
-    detail = 'This is the right transaction, but a signature on it failed verification.';
+    headline = t('scan.invalid');
+    detail = t('scan.invalidDetail');
   } else if (enough) {
     cls = 'scan-ok';
     mark = '✓';
-    headline = 'Signed and verified';
+    headline = t('scan.verified');
     const cosigners = state.scenario.signing_seeds.length;
     // The headline already makes the verification claim, so the body closes the
     // loop instead: this is where a real transfer ends, and without saying so
@@ -1560,17 +1611,22 @@ function renderScanResult(report) {
     // carry that, and a third copy is the kind of text nobody reads. The check's
     // transaction is never meant to go anywhere, so its body is just the signer:
     // the exact-match box below is the result that matters there.
-    detail = state.scenario.fresh ? `Signed by ${who}.` : `${threshold > 1
+    detail = language === 'it'
+      ? (state.scenario.fresh ? t('scan.freshSigned') : `${threshold > 1
+        ? t('scan.multisigDone', { who, threshold, cosigners })
+        : (who ? t('scan.signedBy', { who }) : '')} ${t('scan.broadcast')}`.trim())
+      : state.scenario.fresh ? `Signed by ${who}.` : `${threshold > 1
       ? `${who} together complete the ${threshold}-of-${cosigners}. `
       : (who ? `Signed by ${who}. ` : '')}After scanning in the signature, your
       wallet software would then broadcast the transaction to the network.`;
   } else if (valid > 0) {
     mark = '◐';
-    headline = 'Partly signed';
+    headline = t('scan.partial');
     // Rescanning the same cosigner is the obvious thing to try when nothing
     // seems to be happening, so name it rather than silently showing the same
     // numbers a second time.
-    detail = added === 0
+    detail = language === 'it' ? t(added === 0 ? 'scan.already' : 'scan.next', { who })
+      : added === 0
       ? `That signature was already counted, ${who} has signed. Load a DIFFERENT
          cosigner's seed on the device, scan the transaction above again, and read
          the new signature back here.`
@@ -1578,8 +1634,8 @@ function renderScanResult(report) {
          seed, scan the transaction above again, and read that signature back here
          too, they add up.`;
   } else {
-    headline = 'Not signed yet';
-    detail = 'This is the transaction that was sent, unchanged and with no signatures on it.';
+    headline = t('scan.unsigned');
+    detail = t('scan.unsignedDetail');
   }
 
   // Deliberately NOT an "inputs signed" row. It counted inputs that had reached
@@ -1589,9 +1645,9 @@ function renderScanResult(report) {
   // only those, and say how many are outstanding rather than making them
   // subtract.
   const rows = `
-    <tr><th>Valid signatures</th><td class="num">${valid} of ${needed}</td></tr>
+    <tr><th>${t('scan.valid')}</th><td class="num">${valid} ${t('common.of')} ${needed}</td></tr>
     ${valid < needed
-      ? `<tr><th>Still needed</th><td class="num">${needed - valid}</td></tr>`
+      ? `<tr><th>${t('scan.needed')}</th><td class="num">${needed - valid}</td></tr>`
       : ''}`;
 
   // The reassurance half of the nonce check, as prominent as the alarm half.
@@ -1607,32 +1663,30 @@ function renderScanResult(report) {
   if (exact && check) {
     const all = compared === n;
     callout = `<div class="nonce-check">
-         <strong>✓ Exact match</strong>
-         <p>${inputsSentence(n)} ${all
+         <strong>✓ ${t('scan.exact')}</strong>
+         <p>${inputsSentence(n)} ${language === 'it'
+           ? (compared === 1 ? t('scan.exactOne') : t('scan.exactCount', { n: compared }))
+           : `${all
            ? (n === 1 ? 'The signature is' : `${allOf(n)} signatures are`)
            : `The ${numWord(compared)} ${compared === 1 ? 'signature' : 'signatures'} so `
-             + `far ${compared === 1 ? 'is' : 'are'}`} exactly what this test expected:</p>
+             + `far ${compared === 1 ? 'is' : 'are'}`} exactly what this test expected:`}</p>
          ${checkSigList()}
-         ${all ? `<p>Your SeedSigner passed this test.</p>
-           <p>Passing the test is good news, but it is not proof. A tampered SeedSigner
-             could sign honestly most of the time and cheat only now and then. Run the
-             test again from time to time, and again after every software update.</p>`
-           : ''}
+         ${all ? `<p>${t('scan.passed')}</p><p>${t('scan.notProof')}</p>` : ''}
        </div>`;
   } else if (exact) {
     callout = `<div class="nonce-check">
-         <strong>✓ Exact match</strong>
-         <p>${compared === 1 ? 'Identical' : 'Every signature is identical'} to the
+         <strong>✓ ${t('scan.exact')}</strong>
+         <p>${language === 'it' ? t('scan.exactDemo') : `${compared === 1 ? 'Identical' : 'Every signature is identical'} to the
            one this page computed with the same key. The device's nonce came from the
            key and the transaction alone, so nothing is hidden in
-           ${compared === 1 ? 'it' : 'them'}.</p>
+           ${compared === 1 ? 'it' : 'them'}.`}</p>
        </div>`;
   } else if (check && report.txMatches && differ > 0) {
     callout = `<div class="sig-alarm">
          ${checkSigList()}
-         <p>A tampered SeedSigner could be using ${differ === 1 ? 'that signature'
+         <p>${language === 'it' ? t('scan.alarm') : `A tampered SeedSigner could be using ${differ === 1 ? 'that signature'
            : 'those signatures'} to expose your seed. Do not use this SeedSigner with
-           real bitcoin until you know why.</p>
+           real bitcoin until you know why.`}</p>
        </div>`;
   }
 
@@ -1641,17 +1695,17 @@ function renderScanResult(report) {
   // going, the auto table layout splits the difference and wraps the id into a
   // ragged column two characters wide. Nothing in a two-column key/value table
   // handles both a short right-aligned number and a long identifier.
-  const footer = `<p class="scan-txid"><span>Transaction</span>${truncatedAddr(report.txid)}</p>`;
+  const footer = `<p class="scan-txid"><span>${t('scan.transaction')}</span>${truncatedAddr(report.txid)}</p>`;
 
   scanResultBox(cls, mark, headline, detail, check && callout ? '' : rows, footer,
-    'Scan again', callout);
+    t('scan.again'), callout);
 }
 
 function showScanError(message) {
   if (scanner) { scanner.stop(); scanner = null; }
   $('scan-stage').hidden = true;
   $('scan-progress').hidden = true;
-  scanResultBox('scan-bad', '✗', 'Camera', message, '', '', 'Try again');
+  scanResultBox('scan-bad', '✗', t('scan.camera'), message, '', '', t('scan.try'));
 }
 
 /* ---------- "verify an address" view -------------------------------------- */
@@ -1699,8 +1753,7 @@ async function renderVerifyView() {
       hintId: 'verify-seed-hint',
       segId: 'verify-seedqr-seg',
       wordsId: 'verify-seed-words',
-      hint: 'So the device can derive this wallet’s addresses and see whether '
-        + 'the one you scanned is among them.',
+      hint: t('address.derive'),
       rerender: renderVerifyView,
     });
   }
@@ -1714,7 +1767,7 @@ async function renderVerifyView() {
       (v) => { state.verifyDescriptorUr = v; renderVerifyView(); });
 
     $('verify-descriptor-hint').textContent =
-      `So the device knows what a ${entry.policy} address of this wallet should look like.`;
+      t('address.descriptor', { policy: entry.policy });
     verifyDescriptorPlayer.setPayload(prepare(urs[state.verifyDescriptorUr].qr));
     $('verify-descriptor-meta').textContent =
       `${entry.policy} ${entry.script_label} · ur:${state.verifyDescriptorUr}`;
@@ -1724,7 +1777,7 @@ async function renderVerifyView() {
   const options = [];
   ['receive', 'change'].forEach((branch) => {
     data.addresses[branch].forEach((item) => {
-      options.push({ value: `${branch}:${item.index}`, label: `${branch} ${item.index}` });
+      options.push({ value: `${branch}:${item.index}`, label: `${t(`address.${branch}`)} ${item.index}` });
     });
   });
   const currentKey = `${state.verifyAddress.branch}:${state.verifyAddress.index}`;
@@ -1769,8 +1822,8 @@ async function renderOnlySeedView() {
   onlySeedPlayer.fingerprint = data.master_fingerprint.toUpperCase();
   onlySeedPlayer.setPayload(prepare(variant.qr));
   $('only-seed-note').textContent = state.onlySeedVariant === 'compact'
-    ? `${data.words === 24 ? 32 : 16} bytes of entropy, a smaller, easier scan.`
-    : `${variant.payload.length} digits, numeric mode.`;
+    ? t('seed.entropy', { n: data.words === 24 ? 32 : 16 })
+    : t('seed.digits', { n: variant.payload.length });
 
   const wordList = data.mnemonic.split(' ');
   const wordRows = Math.ceil(wordList.length / 3);
@@ -1778,7 +1831,7 @@ async function renderOnlySeedView() {
   $('only-seed-words').innerHTML = `
     <div class="words" style="grid-template-rows: repeat(${wordRows}, auto)">${words}</div>
     <table class="kv" style="margin-top:10px">
-      <tr><th>Master fingerprint</th><td class="mono">${data.master_fingerprint}</td></tr>
+      <tr><th>${t('seed.fingerprint')}</th><td class="mono">${data.master_fingerprint}</td></tr>
     </table>`;
 }
 
@@ -1797,7 +1850,7 @@ async function renderMessageView() {
     state.messageName = msgs[0].name;
   }
   buildChooser($('message-chooser'),
-    msgs.map((m) => ({ value: m.name, label: m.label })),
+    msgs.map((m) => ({ value: m.name, label: language === 'it' ? t(`message.${m.name.replace(/_testnet$/, '').replace(/-testnet$/, '')}`) : m.label })),
     (v) => v === state.messageName,
     (v) => { state.messageName = v; renderMessageView(); });
 
@@ -1806,14 +1859,14 @@ async function renderMessageView() {
 
   messagePlayer.setPayload(prepare(data.qr));
   $('message-meta').textContent =
-    `${entry.chars} characters · ${scriptLabel(entry.script_type)}`;
+    `${t('message.chars', { n: entry.chars })} · ${scriptLabel(entry.script_type)}`;
 
   $('message-detail').innerHTML = `
     <table class="kv">
-      <tr><th class="kv-wide">Message</th><td></td></tr>
+      <tr><th class="kv-wide">${t('message.label')}</th><td></td></tr>
       <tr><td colspan="2">${data.message}</td></tr>
-      <tr><th>Derivation</th><td class="mono">${data.derivation}</td></tr>
-      <tr><th class="kv-wide">Signing address</th><td>${truncatedAddr(data.address)}</td></tr>
+      <tr><th>${t('message.derivation')}</th><td class="mono">${data.derivation}</td></tr>
+      <tr><th class="kv-wide">${t('message.address')}</th><td>${truncatedAddr(data.address)}</td></tr>
     </table>`;
 
   await renderHandmadeSeed(data.seed, {
@@ -1821,7 +1874,7 @@ async function renderMessageView() {
     hintId: 'message-seed-hint',
     segId: 'message-seedqr-seg',
     wordsId: 'message-seed-words',
-    hint: `The device asks which seed to sign with, this message is signed by ${data.seed}.`,
+    hint: t('message.hint', { seed: data.seed }),
     rerender: renderMessageView,
   });
   renumberSteps('view-message');
@@ -1858,7 +1911,7 @@ async function renderHandmadeSeed(seedName, opts) {
   $(opts.wordsId).innerHTML = `
     <div class="words" style="grid-template-rows: repeat(${wordRows}, auto)">${words}</div>
     <table class="kv" style="margin-top:10px">
-      <tr><th>Master fingerprint</th><td class="mono">${seed.master_fingerprint}</td></tr>
+      <tr><th>${t('seed.fingerprint')}</th><td class="mono">${seed.master_fingerprint}</td></tr>
     </table>`;
 }
 
@@ -2053,7 +2106,7 @@ async function applyScenario(scenario, data) {
 
   // The blurb lives behind the "What's in this transaction?" accordion, above
   // the fold it was three lines of prose between the QR and the next step.
-  $('scenario-title').textContent = scenario.title;
+  $('scenario-title').textContent = scenarioTitle(scenario);
 
   renderFlow();
   await loadQr();
@@ -2073,8 +2126,8 @@ async function applyScenario(scenario, data) {
    step checks the device's signatures exactly as it does for a demo seed. */
 
 const FRESH_SIG_TYPES = [
-  { value: 'single-sig', label: 'Single sig' },
-  { value: 'multisig', label: 'Multisig' },
+  { value: 'single-sig', label: t('sig.single-sig') },
+  { value: 'multisig', label: t('sig.multisig') },
 ];
 
 // SeedSigner has no taproot multisig, so multisig offers three script types.
@@ -2082,12 +2135,12 @@ const FRESH_TYPES = {
   'single-sig': [
     { value: 'P2WPKH', label: 'Native SegWit' },
     { value: 'P2TR', label: 'Taproot' },
-    { value: 'P2SH-P2WPKH', label: 'Nested' },
+    { value: 'P2SH-P2WPKH', label: t('script.nested') },
     { value: 'P2PKH', label: 'Legacy' },
   ],
   multisig: [
     { value: 'P2WSH', label: 'Native SegWit' },
-    { value: 'P2SH-P2WSH', label: 'Nested' },
+    { value: 'P2SH-P2WSH', label: t('script.nested') },
     { value: 'P2SH', label: 'Legacy' },
   ],
 };
@@ -2194,12 +2247,9 @@ function freshEntry(ssqr, s) {
   return {
     id: s.id,
     fresh: true,
-    // No title above the test transaction's QR: the kind of wallet is set in step 1
+    // No title above the test transaction's QR.
     title: '',
-    blurb: multisig
-      ? 'The test key, the other cosigners\' keys, the amounts, and the coins being '
-        + 'spent were all made up just now.'
-      : 'The test key, the amounts, and the coins being spent were all made up just now.',
+    blurb: multisig ? t('fresh.multiBlurb') : t('fresh.blurb'),
     script_type: s.script_type,
     script_label: s.script_label,
     sig_type: s.sig_type,
@@ -2226,9 +2276,7 @@ function freshData(ssqr, s) {
   return {
     ...s,
     descriptor: {
-      note: 'This describes the test wallet: the test key and the other cosigners\' '
-        + 'keys. When your SeedSigner asks you to verify the change, scan this QR. Your '
-        + 'SeedSigner then checks that the change goes back to the test wallet.',
+      note: t('fresh.descriptor'),
       meta: `${s.threshold}-of-${s.cosigners} ${s.script_label} multisig`,
       text: s.descriptor.text,
       // Upper case, as Sparrow shows a UR, for the denser alphanumeric QR mode
@@ -2243,7 +2291,7 @@ function freshSeed(ssqr, s) {
   const single = (f) => ({ count: 1, max_modules: f.m, max_version: f.v, frames: [f] });
   return {
     name: s.seed_name,
-    label: 'Test key',
+    label: t('fresh.label'),
     marker: randomMarker(state.fresh.seed && state.fresh.seed.marker),
     mnemonic: s.mnemonic,
     words: s.words,
@@ -2327,7 +2375,7 @@ async function newFreshKey() {
     if (replacing && token === freshToken) announceNewTest(wasInView || qrInView());
   } catch (err) {
     console.error(err);
-    if (token === freshToken) $('scenario-title').textContent = `Could not make a test: ${err.message}`;
+    if (token === freshToken) $('scenario-title').textContent = `${t('fresh.error')}: ${err.message}`;
   } finally {
     if (token === freshToken) {
       $('fresh-new').disabled = false;
@@ -2336,7 +2384,7 @@ async function newFreshKey() {
   }
 }
 
-const TX_HINT = 'Wallet software like Sparrow builds the transaction and shows it as a QR.';
+const TX_HINT = t('tx.walletHint');
 
 function setCheckChrome(on) {
   $('open-picker').hidden = on;
@@ -2346,23 +2394,17 @@ function setCheckChrome(on) {
   renumberSteps('view-sign');
   // Here the page, not a wallet, made the transaction up, and the steps say "test"
   // so nobody takes either for the real thing.
-  $('tx-title').textContent = on ? 'Scan the test transaction' : 'Scan the transaction';
+  $('tx-title').textContent = on ? t('tx.scanTest') : t('tx.scan');
   if (on) renderFreshTxHint(); else $('tx-hint').textContent = TX_HINT;
-  $('seed-title').textContent = on ? 'Load the test key' : 'Load the seed';
-  $('descriptor-title').textContent = on ? 'Load the test wallet descriptor'
-    : 'Load the wallet descriptor';
+  $('seed-title').textContent = on ? t('seed.loadTest') : t('seed.load');
+  $('descriptor-title').textContent = on ? t('descriptor.loadTest') : t('descriptor.load');
 }
 
 /* Step 1's hint in the check. A test that spends everything leaves no change, and
    the SeedSigner warns about that, so the hint says the warning is expected. */
 function renderFreshTxHint() {
   const s = state.fresh.session;
-  $('tx-hint').textContent = 'This is a new, random, fake transaction. There is no real '
-    + 'bitcoin in this transaction.'
-    + (s && s.full_spend
-      ? ' This test transaction spends everything and has no change, so your '
-        + 'SeedSigner will warn "Full Spend!". That warning is expected: continue past it.'
-      : '');
+  $('tx-hint').textContent = t('tx.testHint') + (s && s.full_spend ? t('fresh.fullSpend') : '');
 }
 
 /* More options: each setting starts at Random (the passphrase at none), and fixing one
@@ -2371,26 +2413,26 @@ function renderFreshTxHint() {
    only for multisig. */
 const countChoices = (n) => Array.from({ length: n }, (_, i) => ({ value: i + 1, label: String(i + 1) }));
 const FRESH_OPTIONS = [
-  { heading: 'Test key' },
-  { key: 'words', label: 'Mnemonic length',
-    choices: [{ value: 12, label: '12 words' }, { value: 24, label: '24 words' }] },
-  { key: 'passphrase', label: 'Passphrase', text: true },
-  { key: 'policy', label: 'Multisig', multisig: true,
-    choices: [{ value: [2, 3], label: '2 of 3' }, { value: [3, 5], label: '3 of 5' }] },
-  { heading: 'Test transaction' },
-  { key: 'inputs', label: 'Inputs', choices: countChoices(6) },
-  { key: 'recipients', label: 'Recipients', choices: countChoices(3) },
-  { key: 'change', label: 'Change',
-    choices: [{ value: true, label: 'Yes' }, { value: false, label: 'No, spend everything' }] },
-  { key: 'amount', label: 'Amount sent',
+  { heading: t('fresh.label') },
+  { key: 'words', label: t('fresh.optWords'),
+    choices: [{ value: 12, label: t('fresh.words12') }, { value: 24, label: t('fresh.words24') }] },
+  { key: 'passphrase', label: t('fresh.optPassphrase'), text: true },
+  { key: 'policy', label: t('sig.multisig'), multisig: true,
+    choices: [{ value: [2, 3], label: t('fresh.policy23') }, { value: [3, 5], label: t('fresh.policy35') }] },
+  { heading: t('fresh.optTransaction') },
+  { key: 'inputs', label: t('fresh.optInputs'), choices: countChoices(6) },
+  { key: 'recipients', label: t('fresh.optRecipients'), choices: countChoices(3) },
+  { key: 'change', label: t('fresh.optChange'),
+    choices: [{ value: true, label: t('fresh.yes') }, { value: false, label: t('fresh.noChange') }] },
+  { key: 'amount', label: t('fresh.optAmount'),
     number: { unit: 'BTC', places: 8, min: 10000, max: 21000000 * 1e8,
-              error: 'From 0.0001 to 21,000,000 BTC, or leave it empty for random.' } },
-  { key: 'fee_rate', label: 'Fee rate',
+              error: t('fresh.amountError') } },
+  { key: 'fee_rate', label: t('fresh.optFee'),
     number: { unit: 'sat/vB', places: 3, min: 100, max: 1000000, live: true,
-              error: 'From 0.1 to 1,000 sat/vB, or leave it empty.' } },
-  { key: 'index_range', label: 'Address index',
-    choices: [{ value: [0, 19], label: '0 to 19' }, { value: [20, 199], label: '20 to 199' },
-              { value: [200, 1999], label: '200 to 1,999' }] },
+              error: t('fresh.feeError') } },
+  { key: 'index_range', label: t('fresh.optIndex'),
+    choices: [{ value: [0, 19], label: t('fresh.range0') }, { value: [20, 199], label: t('fresh.range20') },
+              { value: [200, 1999], label: t('fresh.range200') }] },
 ];
 /* A typed decimal as a whole number of its smallest unit (sats for BTC, msat/vB for
    sat/vB), without floating point, or null for anything else or too many decimals. */
@@ -2437,7 +2479,7 @@ function renderFreshOptions() {
       input.type = 'text';
       input.inputMode = 'decimal';
       input.autocomplete = 'off';
-      input.placeholder = num.live && useMempool() ? 'From mempool.space' : 'Random';
+      input.placeholder = num.live && useMempool() ? t('fresh.fromMempool') : t('fresh.random');
       if (current) input.value = String(current / 10 ** num.places);
       const unit = document.createElement('span');
       unit.textContent = num.unit;
@@ -2470,13 +2512,12 @@ function renderFreshOptions() {
       input.autocomplete = 'off';
       input.autocapitalize = 'off';
       input.spellcheck = false;
-      input.placeholder = 'None';
+      input.placeholder = t('fresh.none');
       if (current) input.value = current;
       const error = document.createElement('small');
       error.className = 'fresh-amount-error';
       error.hidden = true;
-      error.textContent = 'Only characters a SeedSigner can type: A to Z, a to z, 0 to 9, '
-        + 'spaces, and symbols.';
+      error.textContent = t('fresh.passphraseError');
       input.addEventListener('change', () => {
         const ok = /^[\x20-\x7e]*$/.test(input.value);
         error.hidden = ok;
@@ -2490,7 +2531,7 @@ function renderFreshOptions() {
     }
     const select = document.createElement('select');
     select.id = id;
-    select.appendChild(new Option('Random', ''));
+    select.appendChild(new Option(t('fresh.random'), ''));
     opt.choices.forEach((c, i) => {
       const o = new Option(c.label, String(i));
       if (current !== undefined && JSON.stringify(c.value) === JSON.stringify(current)) o.selected = true;
@@ -2598,21 +2639,21 @@ function renderFilters() {
   }
 
   const defs = [
-    { key: 'network', label: 'Network',
+    { key: 'network', label: t('common.network'),
       options: [{ value: 'main', label: 'Mainnet' }, { value: 'test', label: 'Testnet' }] },
-    { key: 'sig_type', label: 'Signing',
-      options: [{ value: 'all', label: 'All' },
+    { key: 'sig_type', label: t('common.signing'),
+      options: [{ value: 'all', label: t('common.all') },
                 ...uniq(inNetwork.map((s) => s.sig_type))
-                  .map((v) => ({ value: v, label: idx.sig_type_labels[v] || v }))] },
+                  .map((v) => ({ value: v, label: language === 'it' ? t(`sig.${v}`) : (idx.sig_type_labels[v] || v) }))] },
     // Human name alongside the abbreviation: "Native SegWit (P2WPKH)". The
     // abbreviation alone is jargon; the name alone loses precision.
-    { key: 'script_type', label: 'Script type',
-      options: [{ value: 'all', label: 'All' },
+    { key: 'script_type', label: t('picker.script'),
+      options: [{ value: 'all', label: t('common.all') },
                 ...uniq(forSig.map((s) => s.script_type))
                   .map((v) => ({ value: v, label: scriptLabel(v) }))] },
-    { key: 'inputs', label: 'Inputs',
-      options: [{ value: 'all', label: 'All' },
-                ...counts.map((n) => ({ value: String(n), label: `${n} input${n === 1 ? '' : 's'}` }))] },
+    { key: 'inputs', label: t('tx.inputs'),
+      options: [{ value: 'all', label: t('common.all') },
+                ...counts.map((n) => ({ value: String(n), label: inputCount(n) }))] },
   ];
 
   const box = $('filters');
@@ -2654,19 +2695,19 @@ function scenarioItem(s) {
   // device, the tester comes back here to find the one just run and take the next.
   const current = Boolean(state.scenario && s.id === state.scenario.id);
   b.setAttribute('aria-current', String(current));
-  const tag = current ? '<b class="current-tag">Current</b>' : '';
+  const tag = current ? `<b class="current-tag">${t('picker.current')}</b>` : '';
   if (s.test) {
     // A test row leads with what to load and the screen it should trigger, the
     // only two things you need to run it on device.
-    b.innerHTML = `${tag}<strong>${s.title}</strong>
-      <span>Load ${s.signing_seeds[0]} · expects “${s.expected_screen}”</span>`;
+    b.innerHTML = `${tag}<strong>${scenarioTitle(s)}</strong>
+      <span>${t('test.picker', { seed: s.signing_seeds[0], screen: s.expected_screen })}</span>`;
   } else {
     // Just the input count, spelled out. Frame count and PSBT size were noise at
     // this size; the size now lives in "What's in this transaction?", where
     // there is room to read it.
-    const stress = s.tags.includes('stress test') ? ' · stress test' : '';
-    b.innerHTML = `${tag}<strong>${s.title}</strong>
-      <span>${s.num_inputs} input${s.num_inputs === 1 ? '' : 's'}${stress}</span>`;
+    const stress = s.tags.includes('stress test') ? ` · ${t('scenario.stress')}` : '';
+    b.innerHTML = `${tag}<strong>${scenarioTitle(s)}</strong>
+      <span>${inputCount(s.num_inputs)}${stress}</span>`;
   }
   b.addEventListener('click', () => { closePicker(); selectScenario(s.id); });
   return b;
@@ -2703,15 +2744,15 @@ function renderScenarioList() {
       (s) => s.test && s.pr === g.pr && s.network === state.filters.network);
     if (!tests.length) return;
     shownAnyTest = true;
-    list.appendChild(groupHead(g.label, g.blurb));
+    list.appendChild(groupHead(groupLabel(g), groupText(g, 'blurb')));
     tests.forEach((s) => list.appendChild(scenarioItem(s)));
   });
-  if (shownAnyTest) list.appendChild(groupHead('Demo transactions'));
+  if (shownAnyTest) list.appendChild(groupHead(t('picker.demo')));
 
   const matches = matchingScenarios();
   if (!matches.length) {
     list.insertAdjacentHTML('beforeend',
-      '<p class="empty">No transactions match those filters.</p>');
+      `<p class="empty">${t('picker.empty')}</p>`);
     return;
   }
   matches.forEach((s) => list.appendChild(scenarioItem(s)));
@@ -2733,7 +2774,7 @@ function renderPickerToggles() {
       renderScenarioList();
     });
     const span = document.createElement('span');
-    span.innerHTML = `Show <b>${g.label}</b> <small>test scenarios</small>`;
+    span.innerHTML = `${t('picker.show')} <b>${groupLabel(g)}</b> <small>${t('picker.scenarios')}</small>`;
     label.append(cb, span);
     box.appendChild(label);
   });
@@ -2881,8 +2922,7 @@ async function main() {
   $('fps-slider').value = d.fps;
   $('fps-value').textContent = `${d.fps} fps`;
   $('foot-build').textContent =
-    `${state.index.scenarios.length} transactions · ${state.index.wallets.length} wallets · `
-    + `${state.index.seeds.length} seeds`;
+    t('site.counts', { tx: state.index.scenarios.length, wallets: state.index.wallets.length, seeds: state.index.seeds.length });
 
   const params = new URL(window.location).searchParams;
   const fallback = state.index.scenarios.find((s) => s.is_default) || state.index.scenarios[0];

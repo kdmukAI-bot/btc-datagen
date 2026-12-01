@@ -291,6 +291,8 @@ async function runScanChecks(browser) {
 
   await runMultisigScanCheck(browser, ctx, fixtures.signing || []);
   await runFreshKeyCheck(ctx);
+  await runItalianUiCheck(ctx);
+  await runFreshKeyCheck(ctx, 'it');
   await ctx.close();
 }
 
@@ -345,8 +347,13 @@ async function switchOnNextVisit(ctx) {
   return on;
 }
 
-async function runFreshKeyCheck(ctx) {
-  const where = 'fresh';
+async function runFreshKeyCheck(ctx, locale = 'en') {
+  const italian = locale === 'it';
+  const where = italian ? 'fresh-it' : 'fresh';
+  const txTitle = italian ? 'Scansiona la transazione di prova' : 'Scan the test transaction';
+  const demoTitle = italian ? 'Scansiona la transazione' : 'Scan the transaction';
+  const exact = italian ? /firmata e verificata.*corrispondenza esatta/i : /signed and verified.*exact match/i;
+  const mismatch = italian ? /firma non corrispondente/i : /signature mismatch/i;
   const page = await ctx.newPage();
   page.on('pageerror', (e) => fail(where, `pageerror: ${e.message}`));
   // The block height and fee rates come from mempool.space when the switch is on.
@@ -364,7 +371,7 @@ async function runFreshKeyCheck(ctx) {
       headers: { 'access-control-allow-origin': '*' },
       body: fees ? JSON.stringify(LIVE_FEES) : String(LIVE_TIP) });
   });
-  await page.goto(`${BASE}?do=check`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE}?do=check&lang=${locale}`, { waitUntil: 'networkidle' });
 
   // Off by default: the first key uses the page's own estimate and fee rate, and no
   // request goes out. The switch sits in plain view, not under More options; turning
@@ -408,7 +415,7 @@ async function runFreshKeyCheck(ctx) {
     if (!(await page.isHidden('#open-picker'))) fail(where, '"Change" shows in the check');
     if (!(await page.isVisible('#check-intro'))) fail(where, 'the check has no intro');
     const checkTx = (await page.textContent('#tx-title')).trim();
-    if (checkTx !== 'Scan the test transaction') fail(where, `step 2 reads "${checkTx}"`);
+    if (checkTx !== txTitle) fail(where, `step 2 reads "${checkTx}"`);
     // The settings are step 1 of their own, so the transaction is step 2
     const nums = await page.evaluate(() => ['step-setup', 'step-tx'].map((id) =>
       document.querySelector(`#${id} .step-num`).textContent));
@@ -434,7 +441,7 @@ async function runFreshKeyCheck(ctx) {
       if (session.needs_descriptor) {
         await checkCanvas(page, where, 'descriptor-canvas', 'test wallet descriptor');
         const title = (await page.textContent('#descriptor-title')).trim();
-        if (title !== 'Load the test wallet descriptor') fail(where, `step 3 reads "${title}"`);
+        if (title !== (italian ? 'Carica il descrittore del wallet di prova' : 'Load the test wallet descriptor')) fail(where, `step 3 reads "${title}"`);
       }
     }
     let signed;
@@ -450,7 +457,10 @@ async function runFreshKeyCheck(ctx) {
       .catch(() => fail(where, `${label}: no verdict within 30s`));
     const verdict = ((await page.textContent('#scan-result').catch(() => '')) || '')
       .replace(/\s+/g, ' ').trim();
-    if (!/signed and verified.*exact match/i.test(verdict)) {
+    if (italian && (!verdict.includes('Firmata con la tua chiave di prova.') || /your test key/i.test(verdict))) {
+      fail(where, `${label}: fresh test key label is not fully localized`);
+    }
+    if (!exact.test(verdict)) {
       fail(where, `${label}: expected an exact match; got "${verdict.slice(0, 140)}"`);
     } else {
       console.log(`  fresh ${label.padEnd(15)} -> ${verdict.slice(0, 60)}`);
@@ -461,7 +471,7 @@ async function runFreshKeyCheck(ctx) {
     if (rows !== session.summary.num_inputs) {
       fail(where, `${label}: ${rows} matching rows for ${session.summary.num_inputs} inputs`);
     }
-    if (!/not proof/.test(verdict)) fail(where, `${label}: the pass has no "not proof" note`);
+    if (!(italian ? /non è una prova assoluta/ : /not proof/).test(verdict)) fail(where, `${label}: the pass has no "not proof" note`);
     // The full signatures, one r and s pair per input, behind a toggle
     await page.click('.nonce-check .sig-full summary').catch(() => {});
     const full = await page.locator('.nonce-check .sig-full-hex').allTextContents();
@@ -471,7 +481,7 @@ async function runFreshKeyCheck(ctx) {
     }
     await page.evaluate(() => clearInterval(window.__scanTimer));
     if (SHOT_DIR) {
-      await page.screenshot({ path: `${SHOT_DIR}/fresh-${type}.png`, fullPage: true });
+      await page.screenshot({ path: `${SHOT_DIR}/fresh-${locale}-${type}.png`, fullPage: true });
     }
   }
 
@@ -502,10 +512,10 @@ async function runFreshKeyCheck(ctx) {
       return page.evaluate(() => window.__freshSession());
     };
     await page.click('.fresh-options summary');
-    await newKeyAfter(() => page.selectOption('#fresh-opt-inputs', { label: '2' }), 'Inputs');
-    await newKeyAfter(() => page.selectOption('#fresh-opt-recipients', { label: '2' }), 'Recipients');
-    await newKeyAfter(() => page.selectOption('#fresh-opt-change', { label: 'No, spend everything' }), 'Change');
-    await newKeyAfter(() => page.selectOption('#fresh-opt-index_range', { label: '200 to 1,999' }), 'Address index');
+    await newKeyAfter(() => page.selectOption('#fresh-opt-inputs', { value: '1' }), 'Inputs');
+    await newKeyAfter(() => page.selectOption('#fresh-opt-recipients', { value: '1' }), 'Recipients');
+    await newKeyAfter(() => page.selectOption('#fresh-opt-change', { value: '1' }), 'Change');
+    await newKeyAfter(() => page.selectOption('#fresh-opt-index_range', { value: '2' }), 'Address index');
     const session = await newKeyAfter(async () => {
       await page.fill('#fresh-opt-amount', '0.5');
       await page.press('#fresh-opt-amount', 'Enter');
@@ -576,7 +586,7 @@ async function runFreshKeyCheck(ctx) {
           .catch(() => fail(where, 'passphrase: no verdict within 30s'));
         const verdict = ((await page.textContent('#scan-result').catch(() => '')) || '')
           .replace(/\s+/g, ' ').trim();
-        if (!/exact match/i.test(verdict)) {
+        if (!exact.test(verdict)) {
           fail(where, `passphrase: expected an exact match; got "${verdict.slice(0, 120)}"`);
         } else {
           console.log('  fresh passphrase      -> exact match');
@@ -594,7 +604,7 @@ async function runFreshKeyCheck(ctx) {
     await page.fill('#fresh-opt-passphrase', '');
     await newKeyAfter(() => page.locator('#fresh-opt-passphrase').blur(), 'Clearing the passphrase');
     for (const key of ['inputs', 'recipients', 'change', 'index_range']) {
-      await newKeyAfter(() => page.selectOption(`#fresh-opt-${key}`, { label: 'Random' }), `Random ${key}`);
+      await newKeyAfter(() => page.selectOption(`#fresh-opt-${key}`, { value: '' }), `Random ${key}`);
     }
   }
 
@@ -628,7 +638,7 @@ async function runFreshKeyCheck(ctx) {
         fail(where, `tampered: ${pairs} full signatures, expected ${session.summary.num_inputs + 1}`);
       }
       const same = await page.locator('.sig-alarm .sig-same').count();
-      if (!/signature mismatch/i.test(verdict) || differ !== 1
+      if (!mismatch.test(verdict) || differ !== 1
           || same !== session.summary.num_inputs - 1) {
         fail(where, `tampered: expected 1 different and the rest matching; got ${differ} `
           + `different, ${same} matching, "${verdict.slice(0, 120)}"`);
@@ -636,7 +646,7 @@ async function runFreshKeyCheck(ctx) {
         console.log(`  fresh tampered        -> ${verdict.slice(0, 60)}`);
       }
       await page.evaluate(() => clearInterval(window.__scanTimer));
-      if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/fresh-tampered.png`, fullPage: true });
+      if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/fresh-${locale}-tampered.png`, fullPage: true });
     }
   }
 
@@ -651,11 +661,67 @@ async function runFreshKeyCheck(ctx) {
   // The check's words must not leak into the demo either.
   if (await page.isVisible('#check-intro')) fail(where, 'the check intro shows on the demo');
   const demoTx = (await page.textContent('#tx-title')).trim();
-  if (demoTx !== 'Scan the transaction') fail(where, `demo step 1 reads "${demoTx}"`);
+  if (demoTx !== demoTitle) fail(where, `demo step 1 reads "${demoTx}"`);
   if (await page.isVisible('#step-setup')) fail(where, 'the check setup step shows on the demo');
   const demoNum = await page.textContent('#step-tx .step-num');
   if (demoNum !== '1') fail(where, `the demo transaction step is numbered ${demoNum}`);
   if (await page.isHidden('#open-picker')) fail(where, '"Change" did not come back after the check');
+  await page.close();
+}
+
+// Exercise language switching, persistence and translated demo views at phone size.
+async function runItalianUiCheck(ctx) {
+  const where = 'locale-it';
+  const page = await ctx.newPage();
+  page.on('pageerror', e => fail(where, e.message));
+  await page.goto(BASE, { waitUntil: 'networkidle' });
+  await page.selectOption('#site-language', 'it');
+  await page.waitForFunction(() => document.documentElement.lang === 'it');
+  if (!(await page.textContent('.view-intro-warn')).includes('Non usare mai con bitcoin reali')) {
+    fail(where, 'Italian safety warning is missing');
+  }
+  await page.goto(BASE, { waitUntil: 'networkidle' });
+  if (await page.getAttribute('html', 'lang') !== 'it') fail(where, 'locale not persisted');
+  const views = [
+    ['sign', '#tx-title', 'Scansiona la transazione'],
+    ['seed', '#view-seed .view-title', 'Carica una seed'],
+    ['verify', '#view-verify .view-title', 'Verifica un indirizzo'],
+    ['message', '#view-message .view-title', 'Firma un messaggio'],
+  ];
+  for (const [mode, selector, expected] of views) {
+    await page.click('[data-goto="' + mode + '"]');
+    await page.waitForSelector(selector, { state: 'visible' });
+    if ((await page.textContent(selector)).trim() !== expected) {
+      fail(where, mode + ': incorrect Italian heading');
+    }
+    await page.click('#home');
+    await page.waitForSelector('#site-language', { state: 'visible' });
+  }
+  // Representative advanced scenarios: dynamic amounts, descriptor notation and notes.
+  for (const [id, title, fragment] of [
+    ['test-995-legacy-fee-lie', 'Importo', 'satoshi'],
+    ['test-1087-receive-branch-slot', 'Chiave del cofirmatario', '/<0;1>/*'],
+    ['test-1088-change-no-xpubs', 'Resto senza xpub globali', 'Unverified Change'],
+  ]) {
+    await page.goto(`${BASE}?tx=${id}&do=sign&lang=it`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('#test-banner', { state: 'visible' });
+    const heading = await page.textContent('#scenario-title');
+    const banner = await page.textContent('#test-banner');
+    if (!heading.includes(title) || !banner.includes(fragment)) fail(where, id + ': missing Italian advanced text');
+    if (/\{\w+\}/.test(banner) || banner.includes('Alcuni dettagli tecnici sono ancora in inglese')) {
+      fail(where, id + ': incomplete advanced translation');
+    }
+    if (id === 'test-1087-receive-branch-slot') {
+      if (!(await page.textContent('#descriptor-hint')).includes('Falsificato')) fail(where, id + ': descriptor note not translated');
+    }
+  }
+  console.log('  Italian advanced UI: amounts, descriptor notation and notes checked');
+  await page.goto(BASE, { waitUntil: 'networkidle' });
+  await page.selectOption('#site-language', 'en');
+  await page.waitForFunction(() => document.documentElement.lang === 'en');
+  await page.goto(BASE, { waitUntil: 'networkidle' });
+  if (await page.getAttribute('html', 'lang') !== 'en') fail(where, 'English not restored');
+  console.log('  Italian UI: switching, persistence and demo headings checked');
   await page.close();
 }
 
@@ -938,9 +1004,14 @@ for (const [name, viewport, dpr] of VIEWPORTS) {
   // Classify from the page's own catalog rather than by reading the option
   // labels. Parsing "2-of-3 · Native SegWit multisig" for a policy is guessing
   // at presentation, and the first attempt at it silently matched nothing.
-  const walletOptions = await page.evaluate(() => {
+  const walletOptions = await page.evaluate(async () => {
     const offered = [...document.querySelectorAll('#verify-wallet option')].map((o) => o.value);
-    return state.index.wallets
+    // Read the same public catalog as the app, without depending on its
+    // module-scoped state or on translated option labels.
+    const response = await fetch('data/index.json');
+    if (!response.ok) throw new Error('Cannot load wallet catalog: ' + response.status);
+    const index = await response.json();
+    return index.wallets
       .filter((w) => offered.includes(w.name))
       .map((w) => ({ value: w.name, text: w.policy, sig: w.sig_type }));
   });

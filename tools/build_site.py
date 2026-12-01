@@ -61,7 +61,7 @@ from common.ur2.ur_encoder import UREncoder
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SITE_SRC = os.path.join(ROOT, "site")
 DIST = os.path.join(SITE_SRC, "dist")
-STATIC_FILES = ["index.html", "app.js", "styles.css", "seedsigner-logo.svg",
+STATIC_FILES = ["index.html", "app.js", "i18n.js", "styles.css", "seedsigner-logo.svg",
                 # ES modules, loaded on demand by app.js: the WASM wrapper, the
                 # PSBT reader/verifier, the camera scanner, and the fresh-key
                 # check's link to embit.
@@ -670,6 +670,19 @@ def main():
 
     total_bytes += write_json(os.path.join(DIST, "data/index.json"), {
         "warning": WARNING,
+        # Display-only values shared with the original scenario descriptions.
+        "scenario_i18n_values": {
+            "NEGATIVE_FEE_OVERRUN": format(scenario_defs.NEGATIVE_FEE_OVERRUN, ","),
+            "PR995_REAL_INPUT_VALUE": format(scenario_defs.PR995_REAL_INPUT_VALUE, ","),
+            "PR995_CLAIMED_INPUT_VALUE": format(scenario_defs.PR995_CLAIMED_INPUT_VALUE, ","),
+            "_PR995_SHOWN_FEE": format(scenario_defs._PR995_SHOWN_FEE, ","),
+            "_PR995_REAL_FEE": format(scenario_defs._PR995_REAL_FEE, ","),
+            "FEE": format(scenario_defs.FEE, ","),
+            "FEE___PR995_TAMPER_DELTA": format(scenario_defs.FEE + scenario_defs.PR995_TAMPER_DELTA, ","),
+            "BURNED_SATS": format(scenario_defs.BURNED_SATS, ","),
+            "IN_VALUE___PR995_TAMPER_DELTA": format(scenario_defs.IN_VALUE + scenario_defs.PR995_TAMPER_DELTA, ","),
+            "IN_VALUE": format(scenario_defs.IN_VALUE, ","),
+        },
         "defaults": {"format": DEFAULT_FORMAT, "fps": DEFAULT_FPS, "network": "main",
                      "seedqr": DEFAULT_SEEDQR},
         "formats": {k: {"label": v["label"], "note": v["note"],
