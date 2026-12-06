@@ -146,16 +146,19 @@
         transaction and shows it as a QR.</p>
 
       <!-- Which transaction this is, and the way to pick another, sit directly
-           above the QR: the name labels the thing below it, and "Change" is
-           only meaningful once you know what you would be changing. Below the
-           QR they read as trailing metadata about something you have already
-           scrolled past. -->
-      <div class="scenario-head">
+           above the QR: the name labels the thing below it. Below the QR they
+           read as trailing metadata about something you have already scrolled
+           past. The name is labeled as the current one so it doesn't read as a
+           control, and the row under it says there are others to pick from. -->
+      <div class="scenario-head" id="scenario-head">
         <div class="scenario-head-text">
+          <p class="scenario-label">Current transaction</p>
           <h1 id="scenario-title">…</h1>
         </div>
-        <button id="open-picker" class="btn btn-ghost">Change<span aria-hidden="true"> ▾</span></button>
-        <!-- The check only, in place of the title and "Change": the same settings
+        <button id="open-picker" type="button" class="scenario-browse">See all
+          transactions<span aria-hidden="true">›</span></button>
+        <!-- The check only, in place of the current transaction and "See all
+             transactions" (setCheckChrome() unboxes the row): the same settings
              again, with a new test key and test transaction. -->
         <button id="fresh-new" class="btn fresh-new" hidden><svg aria-hidden="true"
             viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
@@ -574,9 +577,13 @@
     </div>
     <div class="filters" id="filters"></div>
     <!-- One checkbox per hardening PR, built by renderPickerToggles() from the
-         index. Hidden by default: these are the adversarial / malformed
-         transactions built to exercise a PR on real hardware, not the demo. -->
-    <div class="picker-toggles" id="picker-toggles"></div>
+         index, folded away under Advanced: these are the adversarial / malformed
+         transactions built to exercise a PR on real hardware, not the demo.
+         openPicker() opens it whenever a PR's tests are already showing. -->
+    <details class="details picker-advanced" id="picker-advanced">
+      <summary>Advanced: SeedSigner PR tests</summary>
+      <div class="picker-toggles" id="picker-toggles"></div>
+    </details>
     <div class="sheet-list" id="scenario-list"></div>
   </div>
 </div>

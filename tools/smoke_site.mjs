@@ -405,7 +405,7 @@ async function runFreshKeyCheck(ctx) {
     if (!ready) { fail(where, `${label}: no fresh key within 30s`); continue; }
 
     if (await page.isHidden('#view-sign')) fail(where, 'the check did not open the signing view');
-    if (!(await page.isHidden('#open-picker'))) fail(where, '"Change" shows in the check');
+    if (!(await page.isHidden('#open-picker'))) fail(where, '"See all transactions" shows in the check');
     if (!(await page.isVisible('#check-intro'))) fail(where, 'the check has no intro');
     const checkTx = (await page.textContent('#tx-title')).trim();
     if (checkTx !== 'Scan the test transaction') fail(where, `step 2 reads "${checkTx}"`);
@@ -655,7 +655,7 @@ async function runFreshKeyCheck(ctx) {
   if (await page.isVisible('#step-setup')) fail(where, 'the check setup step shows on the demo');
   const demoNum = await page.textContent('#step-tx .step-num');
   if (demoNum !== '1') fail(where, `the demo transaction step is numbered ${demoNum}`);
-  if (await page.isHidden('#open-picker')) fail(where, '"Change" did not come back after the check');
+  if (await page.isHidden('#open-picker')) fail(where, '"See all transactions" did not come back after the check');
   await page.close();
 }
 

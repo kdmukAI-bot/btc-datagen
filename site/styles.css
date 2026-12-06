@@ -133,18 +133,60 @@ h1, h2, h3 { line-height: 1.25; margin: 0; }
 /* --- layout -------------------------------------------------------------- */
 main { max-width: 40rem; margin: 0 auto; padding: var(--pad); }
 
+/* The current transaction as a labeled value in a box, with the row that opens the
+   picker under it. The label is what says the name is the one picked, not a control,
+   and a long name never has to share its line with the button. */
 .scenario-head {
+  margin: 4px 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.scenario-head-text { padding: 10px 14px 11px; }
+.scenario-label {
+  font-size: .78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--muted);
+  margin: 0 0 2px;
+}
+.scenario-head h1 { font-size: 1rem; font-weight: 600; }
+.scenario-browse {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 11px 14px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  font: inherit;
+  font-size: .95rem;
+  font-weight: 600;
+  color: var(--accent);
+  text-align: left;
+  cursor: pointer;
+}
+/* The box clips the focus ring, so draw it inside. */
+.scenario-browse:focus-visible { outline-offset: -3px; }
+/* The check: no box and no label, just its own button, with the title (only an
+   error, if making a test fails) beside it. */
+.scenario-head.is-check {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin: 4px 0 14px;
+  border: 0;
+  background: none;
+  overflow: visible;
 }
-.scenario-head-text { flex: 1; min-width: 0; }
-/* The check has no title above its QR (only an error, if making a test fails), so its
-   button starts the row. */
+.scenario-head.is-check .scenario-head-text { flex: 1; min-width: 0; padding: 0; }
+.scenario-head.is-check .scenario-label { display: none; }
+/* The check has no title above its QR, so its button starts the row. */
 .scenario-head-text:has(#scenario-title:empty) { display: none; }
-.scenario-head h1 { font-size: 1rem; font-weight: 600; }
-.scenario-head p { margin: 5px 0 0; color: var(--muted); font-size: .95rem; }
 
 /* --- landing page activities --------------------------------------------- */
 /* Two labeled groups: the demo, then testing and verification. The heading and a
@@ -426,17 +468,20 @@ input[type="range"] { width: 100%; height: 40px; accent-color: var(--accent); }
 }
 .btn-block { width: 100%; }
 .btn-primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
-.btn-ghost { flex: none; }
 .btn-tiny { padding: 5px 10px; font-size: .78rem; min-height: 0; }
 .btn:disabled { opacity: .45; cursor: default; }
 
 /* Hover cues, only where a pointer can hover: on a touch screen a hover style sticks
    after a tap. An outlined control takes the quiet background and an accent border;
    a filled one shades a little (darker in light mode, lighter in dark mode). */
-.btn, .segmented button, .chooser button, .scenario-item, .picker-toggle, .activity {
+.btn, .segmented button, .chooser button, .scenario-item, .picker-toggle, .activity,
+.scenario-browse {
   transition: background-color .12s, border-color .12s, filter .12s;
 }
 @media (hover: hover) {
+  /* A row inside a box: the background alone, since an accent border would color
+     only the line above it. */
+  .scenario-browse:hover { background: var(--quiet-bg); }
   .btn:not(:disabled):not(.btn-primary):hover,
   .segmented button:not([aria-pressed="true"]):hover,
   .chooser button:not([aria-pressed="true"]):hover,
@@ -643,6 +688,17 @@ input[type="range"] { width: 100%; height: 40px; accent-color: var(--accent); }
 }
 .picker-toggle input { width: 18px; height: 18px; flex: none; }
 .picker-toggle small { color: var(--muted); }
+/* Under Advanced the toggles are rows inside the box, not boxes inside a box. */
+.picker-advanced { margin: 0 0 12px; }
+.picker-advanced .picker-toggles { gap: 0; margin-bottom: 0; }
+.picker-advanced .picker-toggle {
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  padding: 8px 0;
+}
+.picker-advanced .picker-toggle:hover { border-color: var(--line); }
 
 .list-group-head { margin: 4px 0 8px; }
 .list-group-head + .list-group-head { margin-top: 14px; }

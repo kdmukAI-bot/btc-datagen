@@ -2339,6 +2339,8 @@ async function newFreshKey() {
 const TX_HINT = 'Wallet software like Sparrow builds the transaction and shows it as a QR.';
 
 function setCheckChrome(on) {
+  // The check has no current transaction to label, only its own button.
+  $('scenario-head').classList.toggle('is-check', on);
   $('open-picker').hidden = on;
   $('fresh-new').hidden = !on;
   $('step-setup').hidden = !on;
@@ -2732,14 +2734,18 @@ function renderPickerToggles() {
       if (cb.checked) state.showPR.add(g.pr); else state.showPR.delete(g.pr);
       renderScenarioList();
     });
+    // The Advanced heading already says these are PR tests, so each row is just the PR.
     const span = document.createElement('span');
-    span.innerHTML = `Show <b>${g.label}</b> <small>test scenarios</small>`;
+    span.innerHTML = `<b>${g.label}</b>`;
     label.append(cb, span);
     box.appendChild(label);
   });
 }
 
 function openPicker() {
+  // Advanced stays folded for the demo, but a PR's tests already showing (a ?tx=
+  // link to one, or a tester coming back for the next) must not hide their own box.
+  if (state.showPR.size) $('picker-advanced').open = true;
   renderPickerToggles();
   renderFilters();
   renderScenarioList();
@@ -2889,7 +2895,8 @@ async function main() {
   const start = state.index.scenarios.find((s) => s.id === params.get('tx')) || fallback;
   state.filters.network = start.network;
   // A ?tx= link straight to a test scenario means that PR's group should already
-  // be enabled, so "Change" lands somewhere that includes the current one.
+  // be enabled, so "See all transactions" lands somewhere that includes the current
+  // one.
   if (start.test && start.pr) state.showPR.add(start.pr);
   // updateUrl:false, a default transaction is preloaded so the signing view is
   // instant when it IS opened, but preloading must not announce itself in the
